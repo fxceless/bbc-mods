@@ -12,6 +12,7 @@ What you get:
 | **Mod switches** (`src/switches.rs`) | The contents of **Mod Settings**: every installed mod gets its own tab of on/off switches. Your choices are saved to `mods.ini` and come back at the next start. |
 | **Settings bridge** (`src/settings.rs`) | The contents of **PC Port Settings**: your launcher's own settings (graphics, upscaler, frame rate, …), shown as native rows. |
 | **Classic Mode** (`mods/classic-mode`, **separate download**) | Optional gameplay mod with four switches in its own **Mod Settings** tab: **Free combat** (guns work everywhere: no-weapon areas, calm zones and protected targets no longer stop you), **Kill essential characters** and **Kill mission allies** (both need Free combat on), **Free karma** (no negative reputation or relationship changes). |
+| **First Person** (`mods/first-person`, **separate download**) | Optional gameplay mod: first-person camera on foot and in vehicles, as camera view 4 of the game's own camera change (hold D-pad down + X; keyboard Z or Down arrow + Space), or F4 directly. One switch in its own **Mod Settings** tab. |
 
 This repository contains no game files, assets or executable code from the game. Every module
 checks the bytes of each function it patches before touching anything, and does nothing on an
@@ -39,6 +40,7 @@ Open the **[Releases](../../releases)** page (the newest is at the top). You do 
 * **`bbc-mods-*.zip`**: the menus (PC Port Settings + Mod Settings). Everyone needs this one.
 * **Mods**, each in its own zip; download only the ones you want:
   * **`classic-mode-*.zip`**: Classic Mode ([its own README](mods/classic-mode/README.md)).
+  * **`first-person-*.zip`**: First Person ([its own README](mods/first-person/README.md)).
 
 Install the menus with the steps below, then each mod with the steps in its own README.
 
@@ -141,6 +143,9 @@ game is closed:
 ; Classic Mode
 classic_mode.free_combat = 1
 classic_mode.free_karma = 1
+
+; First Person
+first_person.enabled = 1
 ```
 
 ## Environment switches
