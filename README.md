@@ -11,7 +11,7 @@ What you get:
 | **Native settings screen** (`src/native_screen.rs`) | Both entries open the executable's *own* Settings screen (the same one its Settings entry opens), with real tabs, sliders and toggles, controller and keyboard, and changes take effect immediately with no restart. |
 | **Mod switches** (`src/switches.rs`) | The contents of **Mod Settings**: every installed mod gets its own tab of on/off switches. Your choices are saved to `mods.ini` and come back at the next start. |
 | **Settings bridge** (`src/settings.rs`) | The contents of **PC Port Settings**: your launcher's own settings (graphics, upscaler, frame rate, …), shown as native rows. |
-| **Classic Mode** (`src/classic_mode.rs`) | Gameplay mod with four switches in its own **Mod Settings** tab: **Free combat** (guns work everywhere: no-weapon areas, calm zones and protected targets no longer stop you), **Kill essential characters** and **Kill mission allies** (both need Free combat on), **Free karma** (no negative reputation or relationship changes). |
+| **Classic Mode** (`mods/classic-mode`, **separate download**) | Optional gameplay mod with four switches in its own **Mod Settings** tab: **Free combat** (guns work everywhere: no-weapon areas, calm zones and protected targets no longer stop you), **Kill essential characters** and **Kill mission allies** (both need Free combat on), **Free karma** (no negative reputation or relationship changes). |
 
 This repository contains no game files, assets or executable code from the game. Every module
 checks the bytes of each function it patches before touching anything, and does nothing on an
@@ -21,8 +21,13 @@ executable it was not written for (it logs a warning instead).
 
 ## Download
 
-Everything is in one zip on the **[Releases](../../releases)** page (the newest is at the top).
-You do not need git: download the zip, then follow the install steps below.
+Open the **[Releases](../../releases)** page (the newest is at the top). You do not need git:
+
+* **`bbc-mods-*.zip`**: the menus (PC Port Settings + Mod Settings). Everyone needs this one.
+* **Mods**, each in its own zip; download only the ones you want:
+  * **`classic-mode-*.zip`**: Classic Mode ([its own README](mods/classic-mode/README.md)).
+
+Install the menus with the steps below, then each mod with the steps in its own README.
 
 What you need:
 
@@ -76,8 +81,7 @@ bbc_mods::settings::set_provider(bbc_mods::settings::SettingsProvider {
     set: my_settings_set,        // fn(tab: usize, row: usize, value_index: usize)
 });
 
-// 3. Install the mods (each registers its switches in Mod Settings), then the menu entries:
-bbc_mods::classic_mode::install(image_base);
+// 3. Install any mods you downloaded (see each mod's README), then the menu entries:
 bbc_mods::pause_entries::install(image_base);
 ```
 
@@ -123,8 +127,6 @@ game is closed:
 
 ; Classic Mode
 classic_mode.free_combat = 1
-classic_mode.kill_essential = 0
-classic_mode.kill_allies = 0
 classic_mode.free_karma = 1
 ```
 
@@ -134,8 +136,6 @@ classic_mode.free_karma = 1
 | --- | --- |
 | `BBC_PAUSE_ENTRIES=0` | Leaves the pause menu alone (no new entries). |
 | `BBC_MODS_INI=<path>` | Where Mod Settings keeps its choices. |
-| `BBC_MOD_FREE_COMBAT=1`, `BBC_MOD_KILL_ESSENTIAL=1`, `BBC_MOD_KILL_ALLIES=1`, `BBC_MOD_FREE_KARMA=1` | Classic Mode switches on at start (`mods.ini` choices still win). |
-| `BBC_MOD_CLASSIC_MODE=0` | Leaves Classic Mode out entirely. |
 
 ---
 

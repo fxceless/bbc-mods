@@ -440,7 +440,7 @@ const COMBAT_INPUT_HASHES: &[u32] = &[
 // ============================================================================
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
-// Live switches (Mod Settings tab, crate::switches). The hooks are always in place; each one runs the
+// Live switches (Mod Settings tab, bbc_mods::switches). The hooks are always in place; each one runs the
 // game's own function untouched while its switch is off.
 pub static KILL_ALLIES: AtomicBool = AtomicBool::new(false);
 pub static KILL_ESSENTIAL: AtomicBool = AtomicBool::new(false);
@@ -611,7 +611,7 @@ fn place(
     orig: &AtomicUsize,
 ) -> bool {
     // SAFETY: `rva` is in mapped `.text` and installed before title threads start.
-    match crate::host::detour(base + rva, displaced, hook, orig) {
+    match bbc_mods::host::detour(base + rva, displaced, hook, orig) {
         Ok(()) => true,
         Err(e) => {
             tracing::warn!("mod: freeroam: failed to hook {name} (+{rva:#x}): {e}");
@@ -3485,7 +3485,7 @@ extern "C" fn hook_lock_on_score(targeting: usize, target: usize, flags_ptr: usi
 
 /// The four switches in the "Classic Mode" tab of Mod Settings (choices kept in mods.ini).
 fn register_switches() {
-    use crate::switches::{Switch, register};
+    use bbc_mods::switches::{Switch, register};
     let group = "Classic Mode";
     register(Switch {
         group,

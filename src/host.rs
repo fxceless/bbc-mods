@@ -17,7 +17,8 @@ pub fn set_detour(detour: DetourFn) {
     let _ = DETOUR.set(detour);
 }
 
-pub(crate) fn detour(target: usize, entry: &[u8], hook: usize, original: &AtomicUsize) -> Result<(), String> {
+/// Places an inline detour through the host's helper (see `set_detour`).
+pub fn detour(target: usize, entry: &[u8], hook: usize, original: &AtomicUsize) -> Result<(), String> {
     match DETOUR.get() {
         Some(d) => d(target, entry, &[], hook, original),
         None => Err("no detour helper was given (bbc_mods::host::set_detour)".to_owned()),
