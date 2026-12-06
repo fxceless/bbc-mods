@@ -19,6 +19,19 @@ executable it was not written for (it logs a warning instead).
 
 ---
 
+## Which launcher version you need
+
+| Launcher version | Works? |
+| --- | --- |
+| **v1.1.12** | **Yes: tested. Use this one.** |
+| v1.1.8, v1.1.9, v1.1.10, v1.1.11 | Should work (their shader files are the same as v1.1.12's), not tested yet. If anything goes wrong, update to v1.1.12. |
+| Older than v1.1.8 | **No.** Update your launcher to v1.1.12 first. |
+| AMD builds (`-amd` in the release name) | **Not yet.** |
+
+Your version is in the name of the launcher release you downloaded (for example `v1.1.12`).
+
+---
+
 ## Download
 
 Open the **[Releases](../../releases)** page (the newest is at the top). You do not need git:
