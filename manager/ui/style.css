@@ -195,6 +195,9 @@ main { position: relative; padding: 14px 26px 0; min-height: 0; }
 .step.danger .num { -webkit-text-stroke-color: var(--red); font-size: 46px; }
 .link { border: 0; background: none; padding: 4px 0; color: var(--orange); font-size: 16px; text-decoration: underline; text-underline-offset: 3px; }
 .link:hover { color: #fff; }
+.step .hint .link { font-size: inherit; padding: 0; }
+#btn-getcnf { margin: 6px 0 2px; }
+#btn-getcnf[hidden] { display: none; }
 
 .btn {
   border: 0; padding: 12px 18px; background: rgba(255,255,255,.12); color: #fff;

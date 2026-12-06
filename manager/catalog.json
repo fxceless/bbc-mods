@@ -1,15 +1,15 @@
 {
   "version": "0.3.0",
-  "base": "v1.1.12",
+  "base": "BBC-CNF v1.0.0",
   "package": {
     "file": "bbc-launcher-0.3.0.zip",
-    "sha256": "6e895b081fab49ffe37052f310912f56c24dce9c1e679de5976142a95327ebb9",
-    "size": 6214652,
-    "exe_sha256": "019a60e1f0cdb9c6355c1fac76137c19b780a1b3de99f4e432ea6b2432ea4459"
+    "sha256": "6eb3e5f532cf4467dee26120e8115bad176396240b3005fdd3ab1ed07afc16a5",
+    "size": 5808525,
+    "exe_sha256": "7a1d20326e6ab038e76c3a01c8d8cda55ea30c314fcb06f3a0e2794537d42c91"
   },
   "previous": [],
-  "min_launcher": "1.1.8",
-  "max_launcher": "1.1.12",
+  "min_launcher": "1.0.0",
+  "max_launcher": "1.0.0",
   "mods": [
     {
       "id": "pc-port-settings",
@@ -59,6 +59,22 @@
           "key": "classic_mode.free_karma",
           "label": "Free karma",
           "help": "No negative reputation or relationship changes from what you do.",
+          "needs": null
+        }
+      ]
+    },
+    {
+      "id": "first-person",
+      "name": "First Person",
+      "version": "0.1.0",
+      "tag": "CAMERA",
+      "always_on": false,
+      "description": "A first-person camera, on foot and in vehicles, as camera view 4 of the game's own camera selector. Hold D-pad down + X (keyboard: hold Z or Down arrow + Space) to change camera, or press F4. It stays on while you aim, shoot and get in or out of vehicles.",
+      "switches": [
+        {
+          "key": "first_person.enabled",
+          "label": "First person view",
+          "help": "Adds first person as camera view 4, on foot and in vehicles: hold D-pad down + X to change camera, or F4.",
           "needs": null
         }
       ]

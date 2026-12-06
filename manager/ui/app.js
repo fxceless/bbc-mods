@@ -113,7 +113,7 @@ function render() {
 function renderChip() {
   const c = $("chip");
   c.replaceChildren();
-  if (!S.root) { c.className = "chip bad"; c.append("Launcher folder not picked"); return; }
+  if (!S.root) { c.className = "chip bad"; c.append("BBC-CNF folder not picked"); return; }
   if (S.installed && S.up_to_date) { c.className = "chip ok"; c.append("Mod support ", el("b", null, "v" + S.installed)); return; }
   if (S.installed) { c.className = "chip warn"; c.append("Update ready ", el("b", null, "v" + S.catalog.version)); return; }
   c.className = "chip bad"; c.append("Mod support not installed");
@@ -191,7 +191,7 @@ function renderMods() {
     const toggle = async (want) => {
       if (needsOff || locked) {
         if (S.running) toast("Close the game first, or use the pause menu › Mod Settings.");
-        else if (!S.root) toast("Pick your launcher folder first (Install tab).");
+        else if (!S.root) toast("Pick your BBC-CNF folder first (Install tab).");
         else toast(`Turn on ${labelOf(s.needs)} first.`);
         return;
       }
@@ -218,7 +218,7 @@ function renderInstall() {
   const st = $("install-state");
   let btn = "Install";
   const blocked = S.launcher && !S.launcher.ok;
-  if (!S.root) { st.textContent = "Pick your launcher folder first."; st.className = "state"; }
+  if (!S.root) { st.textContent = "Pick your BBC-CNF folder first."; st.className = "state"; }
   else if (blocked && !S.installed) { st.textContent = S.launcher.message; st.className = "state bad"; }
   else if (S.installed && S.up_to_date) { st.textContent = `Installed: v${S.installed}. You're all set.`; st.className = "state ok"; btn = "Reinstall"; }
   else if (S.installed) { st.textContent = `v${S.installed} installed. v${S.catalog.version} is out.`; st.className = "state warn"; btn = "Update"; }
@@ -229,14 +229,15 @@ function renderInstall() {
   $("btn-install").disabled = !S.root || busy || S.running || blocked;
   $("btn-zip").disabled = !S.root || busy || S.running || blocked;
   const found = S.launcher && S.launcher.ok ? S.launcher.message + " " : "";
-  $("install-hint").textContent = `${found}Made for launcher ${S.catalog.base}. Before anything changes, your original files are copied to the bbc-backup folder, so you can put them back any time.`;
+  $("btn-getcnf").hidden = !blocked;
+  $("install-hint").textContent = `${found}Made for ${S.catalog.base}. Before anything changes, your original files are copied to the bbc-backup folder, so you can put them back any time.`;
   // Step 3/4
   $("step3").classList.toggle("done", !!S.installed && Object.values(S.switches).some(Boolean));
   $("btn-restore").disabled = !S.backup || busy || S.running;
 
   const steps = [
-    { el: $("step1"), btn: $("btn-pick"), help: "Show the manager the folder you start the game from." },
-    { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || "Downloads the launcher build with every mod inside (all switched off) and puts it in place. About 1 minute." },
+    { el: $("step1"), btn: $("btn-pick"), help: "Show the manager your BBC-CNF folder (the one with start.cmd inside)." },
+    { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || "Downloads the BBC-CNF build with every mod inside (all switched off) and puts it in place. About 1 minute." },
     { el: $("step3"), btn: $("btn-gomods"), help: "Pick which mods are on." },
     { el: $("step4"), btn: $("btn-restore"), help: "Puts your original launcher files back." },
   ];
@@ -252,7 +253,7 @@ function blockedHelp() {
 
 const SETTINGS_ROWS = [
   { name: "Start the game with", help: "Which of your start files the Play button uses." },
-  { name: "Launcher folder", help: "Where your launcher lives. Mod choices are saved in mods.ini there." },
+  { name: "BBC-CNF folder", help: "Where your BBC-CNF lives. Mod choices are saved in mods.ini there." },
   { name: "Updates", help: "Where the mod list comes from, and checking for a newer release." },
   { name: "About", help: "What this program does and doesn't do." },
 ];
@@ -285,8 +286,8 @@ function renderSettings() {
   };
 
   if (n.idx[0] === 0) {
-    if (!S.root) { d.append(el("div", "desc", "Pick your launcher folder first (Install tab).")); return; }
-    if (!S.scripts.length) { d.append(el("div", "desc", "No start files (.cmd) were found in your launcher folder.")); return; }
+    if (!S.root) { d.append(el("div", "desc", "Pick your BBC-CNF folder first (Install tab).")); return; }
+    if (!S.scripts.length) { d.append(el("div", "desc", "No start files (.cmd) were found in your BBC-CNF folder.")); return; }
     d.append(el("div", "section-title", "Start files found"));
     const box = el("div", "switches");
     S.scripts.forEach((name) => {
@@ -306,8 +307,8 @@ function renderSettings() {
     const kv3 = el("div", "kv"); kv3.append(el("b", null, "Launcher program"), el("code", null, S.exe_name || "-"));
     d.append(kv, kv3, kv2);
     const box = el("div", "actions-row");
-    addButton(box, "Open folder", () => call("open_folder"), "Opens the launcher folder in Explorer.", !S.root);
-    addButton(box, S.root ? "Change" : "Browse", pickFolder, "Pick a different launcher folder.");
+    addButton(box, "Open folder", () => call("open_folder"), "Opens the BBC-CNF folder in Explorer.", !S.root);
+    addButton(box, S.root ? "Change" : "Browse", pickFolder, "Pick a different BBC-CNF folder.");
     d.append(box);
   } else if (n.idx[0] === 2) {
     const kv = el("div", "kv"); kv.append(el("b", null, "Mod list"), el("span", null, S.catalog_source === "online" ? "Online: newest release" : "Built in (not checked online yet)"));
@@ -322,7 +323,7 @@ function renderSettings() {
     d.append(el("div", "desc",
       "BBC Mod Manager puts the mods' launcher build in place, keeps a backup of what it replaces, and switches mods on and off. " +
       "Downloads come only from the mods' own GitHub release page, and every download is checked (sha256) before anything is changed. " +
-      "It needs no administrator rights, changes nothing outside your launcher folder, and runs nothing in the background."));
+      "It needs no administrator rights, changes nothing outside your BBC-CNF folder, and runs nothing in the background."));
     d.append(el("div", "desc", "Free software under the GPL-3.0 licence. Fonts: Anton and Barlow Condensed (SIL Open Font License)."));
   }
 }
@@ -467,7 +468,7 @@ listen("progress", (e) => progress(true, e.payload.stage, e.payload.done, e.payl
 async function pickFolder() {
   try { S = await call("pick_folder"); } catch { return; }
   render();
-  if (S.root) toast("Launcher folder set.", true);
+  if (S.root) toast("BBC-CNF folder set.", true);
 }
 
 async function install() {
@@ -539,6 +540,8 @@ async function checkUpdates() {
 }
 
 $("btn-pick").onclick = pickFolder;
+$("btn-getcnf").onclick = () => call("open_cnf");
+$("btn-getcnf2").onclick = () => call("open_cnf");
 $("btn-install").onclick = install;
 $("btn-zip").onclick = installZip;
 $("btn-restore").onclick = restore;

@@ -20,16 +20,16 @@ executable it was not written for (it logs a warning instead).
 
 ---
 
-## Which launcher version you need
+## Which launcher you need: BBC-CNF
 
-| Launcher version | Works? |
+The mods are made for **BBC-CNF** (the 30 fps build), and that is the default for everything here:
+**[BBC-CNF releases](../../../BBC-CNF/releases)**. Install BBC-CNF first (its zip, `configure.cmd`,
+`start.cmd`), play it once, then add the mods with the manager below.
+
+| Launcher | Works? |
 | --- | --- |
-| **v1.1.12** | **Yes: tested. Use this one.** |
-| v1.1.8, v1.1.9, v1.1.10, v1.1.11 | Should work (their shader files are the same as v1.1.12's), not tested yet. If anything goes wrong, update to v1.1.12. |
-| Older than v1.1.8 | **No.** Update your launcher to v1.1.12 first. |
-| AMD builds (`-amd` in the release name) | **Not yet.** |
-
-Your version is in the name of the launcher release you downloaded (for example `v1.1.12`).
+| **BBC-CNF v1.0.0** | **Yes: tested. This is the one.** |
+| Other launchers or versions | **No.** The manager refuses them and points you to BBC-CNF. |
 
 ---
 
@@ -38,9 +38,9 @@ Your version is in the name of the launcher release you downloaded (for example 
 1. Open the **[Releases](../../releases)** page and download **`BBC-Mod-Manager.exe`** from the newest release.
 2. Double-click it. Windows may say *"Windows protected your PC"* because the program is not signed:
    click **More info**, then **Run anyway**.
-3. **Install** tab, step 1: click **Browse** and pick your launcher folder (the folder with the `bin`
-   folder and your start `.cmd` files in it).
-4. Step 2: click **Install**. The manager downloads the launcher build that has every mod inside (all
+3. **Install** tab, step 1: click **Browse** and pick your **BBC-CNF** folder (the one with `start.cmd`
+   and a `bin` folder inside). No BBC-CNF yet? The manager's **Get BBC-CNF** button opens its download page.
+4. Step 2: click **Install**. The manager downloads the BBC-CNF build that has every mod inside (all
    switched off), checks it, copies your original files to a `bbc-backup` folder, and puts the new
    build in place. It takes about a minute.
 5. **Mods** tab: switch on what you want. Press **Play** to start the game with your usual start file.
@@ -52,7 +52,7 @@ The manager works with the mouse, the keyboard (arrows, Enter, Esc, Q / E for ta
 controller (D-pad, A / B, LB / RB, Start). It only downloads from this repository's releases, checks
 every download's sha256 before it changes anything, needs no administrator rights and changes nothing
 outside your launcher folder. Needs Windows 10 or 11 (with the WebView2 runtime, which Windows 11
-already has). The launcher build is made for launcher version **v1.1.12**.
+already has). The mod build is made for **BBC-CNF v1.0.0**.
 
 The manager's source is in [`manager/`](manager) (Rust + Tauri). Build it with `cargo build --release`
 in that folder.

@@ -135,7 +135,7 @@ fn normalise_root(picked: &Path) -> Result<PathBuf, String> {
     if launcher_exe_in(&p.join("bin")).is_some() {
         Ok(p)
     } else {
-        Err("That doesn't look like a launcher folder. Pick the folder that has a \"bin\" folder with the launcher's .exe inside (the same folder your start .cmd files are in).".into())
+        Err("That does not look like a BBC-CNF folder. Pick the folder that has start.cmd and a \"bin\" folder inside.".into())
     }
 }
 
@@ -160,7 +160,10 @@ fn start_scripts(root: &Path) -> Vec<String> {
                 })
                 .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
                 // The folder-setup script is not a way to start the game.
-                .filter(|n| !n.to_ascii_lowercase().starts_with("configure"))
+                .filter(|n| {
+                    let l = n.to_ascii_lowercase();
+                    !l.starts_with("configure") && !l.starts_with("import-cache")
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -177,11 +180,6 @@ struct LauncherCheck {
     ok: bool,
     message: String,
 }
-
-/// An AMD release's extra shader (the main releases have no file by this name).
-const AMD_ONLY_SHADER: &str = "1aa247ed3653b616.compute.dxil";
-/// The second shader set every release since v1.1.6 carries.
-const WIDE_SHADERS: &str = "heap-2097152";
 
 fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
     let t = text.trim().trim_start_matches(['v', 'V']);
@@ -203,44 +201,34 @@ fn version_in(line: &str) -> Option<(u32, u32, u32)> {
     None
 }
 
+/// Reads the launcher folder's BUILD.txt: mods go only into BBC-CNF (the 30 fps build they are made for).
 fn check_launcher(root: &Path, cat: &Catalog) -> LauncherCheck {
-    let shaders = root.join("bin").join("shader-replace");
-    let wide = shaders.join(WIDE_SHADERS);
     let first_line = fs::read_to_string(root.join("BUILD.txt"))
         .ok()
         .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned));
-    let version = first_line.as_deref().and_then(version_in);
-    let amd = first_line.as_deref().is_some_and(|l| l.to_ascii_lowercase().contains("amd"))
-        || wide.join(AMD_ONLY_SHADER).is_file();
+    let want = cat.max_launcher.clone().unwrap_or_else(|| cat.base.clone());
+    let line = first_line.unwrap_or_default();
+    let is_cnf = line.to_ascii_uppercase().contains("BBC-CNF");
+    let amd = line.to_ascii_lowercase().contains("amd");
+    let version = version_in(&line);
     let shown = version.map(|(a, b, c)| format!("{a}.{b}.{c}"));
-    let min = cat.min_launcher.as_deref().and_then(parse_version);
-    let max = cat.max_launcher.as_deref().and_then(parse_version);
-    let want = cat.max_launcher.clone().unwrap_or_else(|| cat.base.trim_start_matches('v').to_owned());
     let fail = |message: String| LauncherCheck { version: shown.clone(), amd, ok: false, message };
-    if amd {
+    if !is_cnf {
         return fail(format!(
-            "This is an AMD build of the launcher. Mods aren't available for AMD builds yet: they need the main (NVIDIA) v{want} release."
+            "This folder isn't BBC-CNF. The mods are made for BBC-CNF v{want}: get it with the button below, set it up, then pick its folder here."
         ));
     }
-    if !wide.is_dir() {
-        return fail(format!("Your launcher is too old for mods. Update it to v{want} first (its release page, the FULL or UPDATE zip), then come back."));
+    if amd {
+        return fail("This is an AMD build. Mods are made for the NVIDIA build of BBC-CNF.".into());
     }
+    let min = cat.min_launcher.as_deref().and_then(parse_version);
+    let max = cat.max_launcher.as_deref().and_then(parse_version);
+    let v_text = shown.clone().unwrap_or_else(|| "?".into());
     match version {
-        Some(v) if min.is_some_and(|m| v < m) => fail(format!(
-            "Your launcher is v{}, which is too old for mods. Update it to v{want} first, then come back.",
-            shown.clone().unwrap_or_default()
-        )),
-        Some(v) if max.is_some_and(|m| v > m) => fail(format!(
-            "Your launcher is v{}, newer than this mod build (made for v{want}). A mod build for your version isn't out yet.",
-            shown.clone().unwrap_or_default()
-        )),
-        Some(_) => LauncherCheck { version: shown.clone(), amd, ok: true, message: format!("Launcher v{} found: works with mods.", shown.clone().unwrap_or_default()) },
-        None => LauncherCheck {
-            version: None,
-            amd,
-            ok: true,
-            message: format!("Couldn't read your launcher's version, but its files look new enough. Made for v{want}."),
-        },
+        Some(v) if min.is_some_and(|m| v < m) => fail(format!("Your BBC-CNF is v{v_text}: update it to v{want} first, then come back.")),
+        Some(v) if max.is_some_and(|m| v > m) => fail(format!("Your BBC-CNF is v{v_text}, newer than this mod build (made for v{want}). A mod build for it isn't out yet.")),
+        Some(_) => LauncherCheck { version: shown.clone(), amd, ok: true, message: format!("BBC-CNF v{v_text} found: works with mods.") },
+        None => fail("Couldn't read the BBC-CNF version from BUILD.txt: download BBC-CNF again.".into()),
     }
 }
 
@@ -414,6 +402,7 @@ fn status(app: &App) -> Status {
         .filter(|p| p.is_file())
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned())
+        .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case("start.cmd")).cloned())
         .or_else(|| scripts.first().cloned());
     Status {
         root: root.as_ref().map(|r| r.display().to_string()),
@@ -439,7 +428,7 @@ fn root_or_err(app: &App) -> Result<PathBuf, String> {
         .root
         .clone()
         .filter(|r| launcher_exe_in(&r.join("bin")).is_some())
-        .ok_or_else(|| "Pick your launcher folder first.".to_owned())
+        .ok_or_else(|| "Pick your BBC-CNF folder first.".to_owned())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -686,7 +675,7 @@ async fn refresh_catalog(app: State<'_, App>) -> Result<Status, String> {
 #[tauri::command]
 async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<Status, String> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        rfd::FileDialog::new().set_parent(&window).set_title("Pick your launcher folder (the one with \"bin\" inside)").pick_folder()
+        rfd::FileDialog::new().set_parent(&window).set_title("Pick your BBC-CNF folder (the one with start.cmd inside)").pick_folder()
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -707,7 +696,7 @@ async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Resul
 async fn set_start(app: State<'_, App>, name: String) -> Result<Status, String> {
     let root = root_or_err(&app)?;
     if !start_scripts(&root).contains(&name) {
-        return Err("That start file is not in the launcher folder.".into());
+        return Err("That start file is not in the BBC-CNF folder.".into());
     }
     let mut c = app.config.lock().unwrap();
     c.start = Some(root.join(name));
@@ -816,7 +805,7 @@ async fn play(app: State<'_, App>) -> Result<Status, String> {
     let root = root_or_err(&app)?;
     refuse_if_running(&app).map_err(|_| "The game is already running.".to_owned())?;
     let s = status(&app);
-    let name = s.start.ok_or("No start file found in the launcher folder: pick one in Settings.")?;
+    let name = s.start.ok_or("No start file found in the BBC-CNF folder: pick one in Settings.")?;
     let script = root.join(&name);
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
@@ -832,6 +821,15 @@ async fn play(app: State<'_, App>) -> Result<Status, String> {
 async fn open_folder(app: State<'_, App>) -> Result<(), String> {
     let root = root_or_err(&app)?;
     std::process::Command::new("explorer").arg(&root).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_cnf() -> Result<(), String> {
+    std::process::Command::new("explorer")
+        .arg(format!("https://github.com/{OWNER}/BBC-CNF/releases"))
+        .spawn()
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -864,7 +862,8 @@ fn main() {
             restore,
             play,
             open_folder,
-            open_releases
+            open_releases,
+            open_cnf
         ])
         .run(tauri::generate_context!())
         .expect("the manager window could not start");
@@ -946,37 +945,25 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
-    fn launcher_versions_are_checked() {
+    fn only_bbc_cnf_folders_are_accepted() {
         let mut cat = built_in_catalog();
-        cat.min_launcher = Some("1.1.8".into());
-        cat.max_launcher = Some("1.1.12".into());
+        cat.min_launcher = Some("1.0.0".into());
+        cat.max_launcher = Some("1.0.0".into());
         let dir = std::env::temp_dir().join(format!("bbc-mm-ver-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let wide = dir.join("bin").join("shader-replace").join(WIDE_SHADERS);
-        fs::create_dir_all(dir.join("bin").join("shader-replace")).unwrap();
-        let build = |line: &str| fs::write(dir.join("BUILD.txt"), format!("{line}\nmore\n")).unwrap();
-        // Before v1.1.6: no second shader set.
-        build("launcher v1.1.5 [Windows NVIDIA / Stable] - main bc11a62");
-        assert!(!check_launcher(&dir, &cat).ok);
-        fs::create_dir_all(&wide).unwrap();
-        build("launcher v1.1.7 [Windows NVIDIA / Stable]");
-        assert!(!check_launcher(&dir, &cat).ok);
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        let build = |line: &str| fs::write(dir.join("BUILD.txt"), format!("{line}\r\nSource: x\r\n")).unwrap();
+        assert!(!check_launcher(&dir, &cat).ok, "no BUILD.txt");
         build("Launcher v1.1.12 (Windows NVIDIA)");
+        assert!(!check_launcher(&dir, &cat).ok, "another launcher");
+        build("BBC-CNF v1.0.0 (Windows NVIDIA)");
         let c = check_launcher(&dir, &cat);
         assert!(c.ok, "{c:?}");
-        assert_eq!(c.version.as_deref(), Some("1.1.12"));
-        build("Launcher v1.1.9 (Windows NVIDIA)");
-        assert!(check_launcher(&dir, &cat).ok);
-        build("Launcher v1.1.13 (Windows NVIDIA)");
-        assert!(!check_launcher(&dir, &cat).ok);
-        build("LAUNCHER v1.1.12-amd.2 - Windows (AMD Radeon) [Pre-release Test]");
-        let c = check_launcher(&dir, &cat);
-        assert!(!c.ok && c.amd);
-        // No BUILD.txt: the files decide.
-        fs::remove_file(dir.join("BUILD.txt")).unwrap();
-        assert!(check_launcher(&dir, &cat).ok);
-        fs::write(wide.join(AMD_ONLY_SHADER), b"x").unwrap();
-        assert!(!check_launcher(&dir, &cat).ok);
+        assert_eq!(c.version.as_deref(), Some("1.0.0"));
+        build("BBC-CNF v1.1.0 (Windows NVIDIA)");
+        assert!(!check_launcher(&dir, &cat).ok, "newer than the mod build");
+        build("BBC-CNF v0.9.0 (Windows NVIDIA)");
+        assert!(!check_launcher(&dir, &cat).ok, "older");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
