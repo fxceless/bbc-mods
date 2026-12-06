@@ -1,0 +1,67 @@
+{
+  "version": "0.3.0",
+  "base": "v1.1.12",
+  "package": {
+    "file": "bbc-launcher-0.3.0.zip",
+    "sha256": "6e895b081fab49ffe37052f310912f56c24dce9c1e679de5976142a95327ebb9",
+    "size": 6214652,
+    "exe_sha256": "019a60e1f0cdb9c6355c1fac76137c19b780a1b3de99f4e432ea6b2432ea4459"
+  },
+  "previous": [],
+  "min_launcher": "1.1.8",
+  "max_launcher": "1.1.12",
+  "mods": [
+    {
+      "id": "pc-port-settings",
+      "name": "PC Port Settings",
+      "version": "0.2.0",
+      "tag": "MENU",
+      "always_on": true,
+      "description": "A PC Port Settings entry in the pause menu (ESC), right below Settings. It opens your launcher's own settings (graphics, upscaler, frame rate and more) as real in-game rows, with controller and keyboard, and changes take effect at once.",
+      "switches": []
+    },
+    {
+      "id": "mod-settings",
+      "name": "Mod Settings",
+      "version": "0.2.0",
+      "tag": "MENU",
+      "always_on": true,
+      "description": "A Mod Settings entry in the pause menu. Every mod below gets its own tab there, so you can switch mods on and off while you play, with no restart. Whatever you pick here or in game is saved to mods.ini.",
+      "switches": []
+    },
+    {
+      "id": "classic-mode",
+      "name": "Classic Mode",
+      "version": "0.1.0",
+      "tag": "GAMEPLAY",
+      "always_on": false,
+      "description": "Play it the old-school way. Guns work everywhere, nobody is protected by the story, and your choices don't cost you reputation. Four switches, each on its own.",
+      "switches": [
+        {
+          "key": "classic_mode.free_combat",
+          "label": "Free combat",
+          "help": "Guns work everywhere: no-weapon areas, calm zones and protected targets no longer stop you.",
+          "needs": null
+        },
+        {
+          "key": "classic_mode.kill_essential",
+          "label": "Kill essential characters",
+          "help": "With Free combat: the other protagonist, companions and story characters can be hurt and killed.",
+          "needs": "classic_mode.free_combat"
+        },
+        {
+          "key": "classic_mode.kill_allies",
+          "label": "Kill mission allies",
+          "help": "With Free combat: allies on your side in a mission can be targeted too.",
+          "needs": "classic_mode.free_combat"
+        },
+        {
+          "key": "classic_mode.free_karma",
+          "label": "Free karma",
+          "help": "No negative reputation or relationship changes from what you do.",
+          "needs": null
+        }
+      ]
+    }
+  ]
+}

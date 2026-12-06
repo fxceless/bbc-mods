@@ -33,7 +33,35 @@ Your version is in the name of the launcher release you downloaded (for example 
 
 ---
 
-## Download
+## The easy way: BBC Mod Manager (no building, no tools)
+
+1. Open the **[Releases](../../releases)** page and download **`BBC-Mod-Manager.exe`** from the newest release.
+2. Double-click it. Windows may say *"Windows protected your PC"* because the program is not signed:
+   click **More info**, then **Run anyway**.
+3. **Install** tab, step 1: click **Browse** and pick your launcher folder (the folder with the `bin`
+   folder and your start `.cmd` files in it).
+4. Step 2: click **Install**. The manager downloads the launcher build that has every mod inside (all
+   switched off), checks it, copies your original files to a `bbc-backup` folder, and puts the new
+   build in place. It takes about a minute.
+5. **Mods** tab: switch on what you want. Press **Play** to start the game with your usual start file.
+   In game you can change the same switches in the pause menu under **Mod Settings**.
+
+To undo everything: **Install** tab, **Restore**. Your original files go back exactly as they were.
+
+The manager works with the mouse, the keyboard (arrows, Enter, Esc, Q / E for tabs, P to play) or a
+controller (D-pad, A / B, LB / RB, Start). It only downloads from this repository's releases, checks
+every download's sha256 before it changes anything, needs no administrator rights and changes nothing
+outside your launcher folder. Needs Windows 10 or 11 (with the WebView2 runtime, which Windows 11
+already has). The launcher build is made for launcher version **v1.1.12**.
+
+The manager's source is in [`manager/`](manager) (Rust + Tauri). Build it with `cargo build --release`
+in that folder.
+
+---
+
+## Building it yourself
+
+### Download
 
 Open the **[Releases](../../releases)** page (the newest is at the top). You do not need git:
 
