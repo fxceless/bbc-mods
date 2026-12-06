@@ -20,16 +20,22 @@ executable it was not written for (it logs a warning instead).
 
 ---
 
-## Which launcher you need: BBC-CNF
+## Which launcher you need: BBC-CNF (or any CNF build)
 
 The mods are made for **BBC-CNF** (the 30 fps build), and that is the default for everything here:
-**[BBC-CNF releases](../../../BBC-CNF/releases)**. Install BBC-CNF first (its zip, `configure.cmd`,
-`start.cmd`), play it once, then add the mods with the manager below.
+**[BBC-CNF releases](../../../BBC-CNF/releases)**. Install BBC-CNF first (its zip, `configure.cmd`, `start.cmd`),
+play it once, then add the mods with the manager below.
+
+Already playing another **CNF build**? The manager works there too: it puts BBC-CNF with the mods in place of
+that build's launcher (keeping the launcher's file name, so your shortcut or `.bat` still works) together with
+the shader files it needs, and keeps your originals in a backup that **Restore** puts back.
 
 | Launcher | Works? |
 | --- | --- |
 | **BBC-CNF v1.0.0** | **Yes: tested. This is the one.** |
-| Other launchers or versions | **No.** The manager refuses them and points you to BBC-CNF. |
+| Another CNF build (its launcher `.exe` beside a `shader-replace` folder) | Yes: it becomes BBC-CNF + mods (backed up first). |
+| A launcher from another family (its release calls itself "Enhanced Fork") | **No.** The manager refuses it and points you to BBC-CNF. |
+| AMD builds | **No:** the mod build is for NVIDIA cards. |
 
 ---
 
@@ -38,8 +44,8 @@ The mods are made for **BBC-CNF** (the 30 fps build), and that is the default fo
 1. Open the **[Releases](../../releases)** page and download **`BBC-Mod-Manager.exe`** from the newest release.
 2. Double-click it. Windows may say *"Windows protected your PC"* because the program is not signed:
    click **More info**, then **Run anyway**.
-3. **Install** tab, step 1: click **Browse** and pick your **BBC-CNF** folder (the one with `start.cmd`
-   and a `bin` folder inside). No BBC-CNF yet? The manager's **Get BBC-CNF** button opens its download page.
+3. **Install** tab, step 1: click **Browse** and pick the **CNF** folder you play from (BBC-CNF's, with `start.cmd`
+   and a `bin` folder inside, or another CNF build's). No BBC-CNF yet? The manager's **Get BBC-CNF** button opens its download page.
 4. Step 2: click **Install**. The manager downloads the BBC-CNF build that has every mod inside (all
    switched off), checks it, copies your original files to a `bbc-backup` folder, and puts the new
    build in place. It takes about a minute.

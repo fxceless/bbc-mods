@@ -122,31 +122,72 @@ fn built_in_catalog() -> Catalog {
 // ---------------------------------------------------------------------------------------------
 // The launcher folder
 
-/// Accepts the launcher folder, its `bin` folder, or the exe itself, and returns the folder
-/// that holds `bin\` (where `mods.ini` and the start scripts live).
+/// Where things are in a CNF-style folder. BBC-CNF keeps the launcher in `<home>\bin`; other CNF
+/// variants often keep it right in the folder, beside its `shader-replace` folder.
+#[derive(Clone, Debug, PartialEq)]
+struct Layout {
+    /// The folder the player picked (start files, BUILD.txt, the backup).
+    home: PathBuf,
+    /// The folder that holds the launcher exe and its `shader-replace` folder.
+    dir: PathBuf,
+    /// The launcher exe, under whatever name this variant gives it.
+    exe: PathBuf,
+}
+
+impl Layout {
+    /// Same place the mods' own code keeps it: beside the launcher's folder (`<exe dir>\..\mods.ini`).
+    fn ini(&self) -> PathBuf {
+        self.dir.parent().unwrap_or(&self.dir).join("mods.ini")
+    }
+}
+
+/// The name CNF builds often give their launcher.
+const CNF_EXE: &str = concat!("vic", "tory.exe");
+
+/// The launcher exe in a folder: a known launcher name first, else the largest .exe.
+fn launcher_exe_in(dir: &Path) -> Option<PathBuf> {
+    let exes: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
+        .collect();
+    let named = |n: &str| exes.iter().find(|p| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n))).cloned();
+    named("larp.exe")
+        .or_else(|| named(CNF_EXE))
+        .or_else(|| exes.iter().max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0)).cloned())
+}
+
+fn find_layout(home: &Path) -> Option<Layout> {
+    let bin = home.join("bin");
+    if let Some(exe) = launcher_exe_in(&bin) {
+        return Some(Layout { home: home.to_path_buf(), dir: bin, exe });
+    }
+    // Launcher right in the folder: only with its replacement shaders beside it (else any folder with an exe would do).
+    if home.join("shader-replace").is_dir() {
+        let exe = launcher_exe_in(home)?;
+        return Some(Layout { home: home.to_path_buf(), dir: home.to_path_buf(), exe });
+    }
+    None
+}
+
+/// Accepts the CNF folder, its `bin` folder, or the exe itself, and returns the folder to keep.
 fn normalise_root(picked: &Path) -> Result<PathBuf, String> {
     let mut p = picked.to_path_buf();
     if p.is_file() {
         p = p.parent().map(Path::to_path_buf).unwrap_or_default();
     }
-    if p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) && launcher_exe_in(&p).is_some() {
-        p = p.parent().map(Path::to_path_buf).unwrap_or_default();
+    if p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+        && let Some(up) = p.parent()
+        && find_layout(up).is_some_and(|l| l.dir == p)
+    {
+        p = up.to_path_buf();
     }
-    if launcher_exe_in(&p.join("bin")).is_some() {
+    if find_layout(&p).is_some() {
         Ok(p)
     } else {
-        Err("That does not look like a BBC-CNF folder. Pick the folder that has start.cmd and a \"bin\" folder inside.".into())
+        Err("That does not look like a CNF folder. Pick the folder you play from: BBC-CNF's (with start.cmd and a \"bin\" folder), or another CNF build's (with its launcher .exe and a \"shader-replace\" folder).".into())
     }
-}
-
-/// The launcher exe in `bin`: the largest .exe there.
-fn launcher_exe_in(bin: &Path) -> Option<PathBuf> {
-    fs::read_dir(bin)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
-        .max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0))
 }
 
 fn start_scripts(root: &Path) -> Vec<String> {
@@ -201,25 +242,43 @@ fn version_in(line: &str) -> Option<(u32, u32, u32)> {
     None
 }
 
-/// Reads the launcher folder's BUILD.txt: mods go only into BBC-CNF (the 30 fps build they are made for).
-fn check_launcher(root: &Path, cat: &Catalog) -> LauncherCheck {
-    let first_line = fs::read_to_string(root.join("BUILD.txt"))
+/// The second shader set only the other launcher family's releases (v1.1.6 and later) carry.
+const OTHER_FAMILY_SHADERS: &str = "heap-2097152";
+
+/// Which CNF variant this is. The mod build (BBC-CNF + mods) brings its own runtime files, so it
+/// goes into any CNF variant: BBC-CNF itself, or another CNF build. The other launcher family
+/// (its releases name themselves "Enhanced Fork" and carry a second shader set) is refused.
+fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
+    let first_line = fs::read_to_string(layout.home.join("BUILD.txt"))
         .ok()
         .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned));
     let want = cat.max_launcher.clone().unwrap_or_else(|| cat.base.clone());
     let line = first_line.unwrap_or_default();
-    let is_cnf = line.to_ascii_uppercase().contains("BBC-CNF");
+    let is_bbc_cnf = line.to_ascii_uppercase().contains("BBC-CNF");
     let amd = line.to_ascii_lowercase().contains("amd");
     let version = version_in(&line);
     let shown = version.map(|(a, b, c)| format!("{a}.{b}.{c}"));
+    let exe_name = layout.exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let fail = |message: String| LauncherCheck { version: shown.clone(), amd, ok: false, message };
-    if !is_cnf {
-        return fail(format!(
-            "This folder isn't BBC-CNF. The mods are made for BBC-CNF v{want}: get it with the button below, set it up, then pick its folder here."
-        ));
-    }
     if amd {
-        return fail("This is an AMD build. Mods are made for the NVIDIA build of BBC-CNF.".into());
+        return fail("This is an AMD build. The mods are made for the NVIDIA build of CNF.".into());
+    }
+    if !is_bbc_cnf {
+        let other_family = line.to_ascii_lowercase().contains("enhanced fork")
+            || layout.dir.join("shader-replace").join(OTHER_FAMILY_SHADERS).is_dir();
+        if other_family {
+            return fail(format!(
+                "This is a different launcher, not a CNF build. The mods need CNF: get BBC-CNF v{want} with the button below, set it up, then pick its folder here."
+            ));
+        }
+        return LauncherCheck {
+            version: None,
+            amd,
+            ok: true,
+            message: format!(
+                "CNF launcher found ({exe_name}): installing puts BBC-CNF v{want} with the mods in its place (your files are backed up)."
+            ),
+        };
     }
     let min = cat.min_launcher.as_deref().and_then(parse_version);
     let max = cat.max_launcher.as_deref().and_then(parse_version);
@@ -295,13 +354,9 @@ fn process_running(file_name: &str) -> bool {
 // ---------------------------------------------------------------------------------------------
 // mods.ini (same file and format the in-game Mod Settings uses: <launcher>\mods.ini)
 
-fn ini_path(root: &Path) -> PathBuf {
-    root.join("mods.ini")
-}
-
-fn read_switches(root: &Path) -> BTreeMap<String, bool> {
+fn read_switches(ini: &Path) -> BTreeMap<String, bool> {
     let mut out = BTreeMap::new();
-    let Ok(text) = fs::read_to_string(ini_path(root)) else { return out };
+    let Ok(text) = fs::read_to_string(ini) else { return out };
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with(';') || line.starts_with('#') {
@@ -315,8 +370,8 @@ fn read_switches(root: &Path) -> BTreeMap<String, bool> {
     out
 }
 
-fn write_switch(root: &Path, group: &str, key: &str, on: bool) -> Result<(), String> {
-    let path = ini_path(root);
+fn write_switch(path: &Path, group: &str, key: &str, on: bool) -> Result<(), String> {
+    let path = path.to_path_buf();
     let text = fs::read_to_string(&path).unwrap_or_else(|_| INI_HEADER.to_owned());
     let value = u8::from(on);
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
@@ -382,8 +437,9 @@ struct Status {
 fn status(app: &App) -> Status {
     let config = app.config.lock().unwrap().clone();
     let (catalog, source) = app.catalog.lock().unwrap().clone();
-    let root = config.root.filter(|r| launcher_exe_in(&r.join("bin")).is_some());
-    let exe = root.as_ref().and_then(|r| launcher_exe_in(&r.join("bin")));
+    let layout = config.root.as_deref().and_then(find_layout);
+    let root = layout.as_ref().map(|l| l.home.clone());
+    let exe = layout.as_ref().map(|l| l.exe.clone());
     let hash = exe.as_ref().and_then(|e| exe_hash(app, e));
     let installed = hash.as_ref().and_then(|h| {
         if catalog.package.as_ref().is_some_and(|p| p.exe_sha256.eq_ignore_ascii_case(h)) {
@@ -395,7 +451,7 @@ fn status(app: &App) -> Status {
     let up_to_date = installed.as_deref() == Some(catalog.version.as_str()) && catalog.package.is_some();
     let exe_name = exe.as_ref().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned());
     let running = exe_name.as_deref().is_some_and(process_running);
-    let scripts = root.as_deref().map(start_scripts).unwrap_or_default();
+    let scripts = layout.as_ref().map(scripts_of).unwrap_or_default();
     let start = config
         .start
         .as_ref()
@@ -413,22 +469,40 @@ fn status(app: &App) -> Status {
         up_to_date,
         backup: root.as_ref().is_some_and(|r| r.join(BACKUP_DIR).join(BACKUP_LIST).is_file()),
         running,
-        switches: root.as_deref().map(read_switches).unwrap_or_default(),
-        ini: root.as_ref().map(|r| ini_path(r).display().to_string()),
-        launcher: root.as_deref().map(|r| check_launcher(r, &catalog)),
+        switches: layout.as_ref().map(|l| read_switches(&l.ini())).unwrap_or_default(),
+        ini: layout.as_ref().map(|l| l.ini().display().to_string()),
+        launcher: layout.as_ref().map(|l| check_launcher(l, &catalog)),
         catalog,
         catalog_source: source,
     }
 }
 
-fn root_or_err(app: &App) -> Result<PathBuf, String> {
+fn layout_or_err(app: &App) -> Result<Layout, String> {
     app.config
         .lock()
         .unwrap()
         .root
-        .clone()
-        .filter(|r| launcher_exe_in(&r.join("bin")).is_some())
-        .ok_or_else(|| "Pick your BBC-CNF folder first.".to_owned())
+        .as_deref()
+        .and_then(find_layout)
+        .ok_or_else(|| "Pick your CNF folder first.".to_owned())
+}
+
+/// Start files: in the picked folder, and beside the launcher when it is somewhere else.
+fn scripts_of(l: &Layout) -> Vec<String> {
+    let mut v = start_scripts(&l.home);
+    if l.dir != l.home {
+        for n in start_scripts(&l.dir) {
+            if !v.contains(&n) {
+                v.push(n);
+            }
+        }
+    }
+    v
+}
+
+fn script_path(l: &Layout, name: &str) -> PathBuf {
+    let here = l.home.join(name);
+    if here.is_file() { here } else { l.dir.join(name) }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -538,12 +612,14 @@ fn safe_rel(name: &str) -> Option<PathBuf> {
 }
 
 /// Puts the zip's `bin/` files into `<root>\bin`, keeping each original once in `bbc-backup`.
-fn install_zip(progress: &dyn Fn(&str, u64, u64), root: &Path, zip_path: &Path) -> Result<(), String> {
+fn install_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip_path: &Path) -> Result<(), String> {
+    let root = layout.home.as_path();
     let file = fs::File::open(zip_path).map_err(|e| format!("Could not open the package: {e}"))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("The package is not a valid zip: {e}"))?;
 
     // Which entries go where, checked before anything is touched.
     let mut plan: Vec<(usize, PathBuf)> = Vec::new();
+    let mut has_exe = false;
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(|e| format!("The package is damaged: {e}"))?;
         if entry.is_dir() {
@@ -555,9 +631,18 @@ fn install_zip(progress: &dyn Fn(&str, u64, u64), root: &Path, zip_path: &Path) 
         if first.as_deref() != Some("bin") {
             continue;
         }
-        plan.push((i, rel));
+        // bin/<rest> goes to the launcher's folder; the launcher exe takes this variant's own name.
+        let rest: PathBuf = parts.collect();
+        let is_launcher = rest.components().count() == 1
+            && rest.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+        let dest = if is_launcher { layout.exe.clone() } else { layout.dir.join(&rest) };
+        let rel_home = dest.strip_prefix(root).map(Path::to_path_buf).map_err(|_| "The launcher is outside the picked folder.".to_owned())?;
+        plan.push((i, rel_home));
+        if is_launcher {
+            has_exe = true;
+        }
     }
-    if !plan.iter().any(|(_, r)| r.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"))) {
+    if !has_exe {
         return Err("The package has no launcher .exe in its bin folder.".into());
     }
 
@@ -675,7 +760,7 @@ async fn refresh_catalog(app: State<'_, App>) -> Result<Status, String> {
 #[tauri::command]
 async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<Status, String> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        rfd::FileDialog::new().set_parent(&window).set_title("Pick your BBC-CNF folder (the one with start.cmd inside)").pick_folder()
+        rfd::FileDialog::new().set_parent(&window).set_title("Pick the CNF folder you play from").pick_folder()
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -694,12 +779,12 @@ async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Resul
 
 #[tauri::command]
 async fn set_start(app: State<'_, App>, name: String) -> Result<Status, String> {
-    let root = root_or_err(&app)?;
-    if !start_scripts(&root).contains(&name) {
-        return Err("That start file is not in the BBC-CNF folder.".into());
+    let layout = layout_or_err(&app)?;
+    if !scripts_of(&layout).contains(&name) {
+        return Err("That start file is not in the CNF folder.".into());
     }
     let mut c = app.config.lock().unwrap();
-    c.start = Some(root.join(name));
+    c.start = Some(script_path(&layout, &name));
     save_config(&c)?;
     drop(c);
     Ok(status(&app))
@@ -707,7 +792,7 @@ async fn set_start(app: State<'_, App>, name: String) -> Result<Status, String> 
 
 #[tauri::command]
 async fn set_switch(app: State<'_, App>, key: String, on: bool) -> Result<Status, String> {
-    let root = root_or_err(&app)?;
+    let layout = layout_or_err(&app)?;
     refuse_if_running(&app)?;
     let (cat, _) = app.catalog.lock().unwrap().clone();
     let group = cat
@@ -716,19 +801,19 @@ async fn set_switch(app: State<'_, App>, key: String, on: bool) -> Result<Status
         .find(|m| m.switches.iter().any(|s| s.key == key))
         .map(|m| m.name.clone())
         .ok_or("Unknown switch.")?;
-    write_switch(&root, &group, &key, on)?;
+    write_switch(&layout.ini(), &group, &key, on)?;
     Ok(status(&app))
 }
 
 #[tauri::command]
 async fn install_online(handle: AppHandle, app: State<'_, App>) -> Result<Status, String> {
     let _busy = begin(&app)?;
-    let root = root_or_err(&app)?;
+    let layout = layout_or_err(&app)?;
     refuse_if_running(&app)?;
     emit(&handle, "Checking for the newest version", 0, 0);
     let (cat, assets) = tauri::async_runtime::spawn_blocking(fetch_catalog).await.map_err(|e| e.to_string())??;
     *app.catalog.lock().unwrap() = (cat.clone(), "online");
-    let check = check_launcher(&root, &cat);
+    let check = check_launcher(&layout, &cat);
     if !check.ok {
         return Err(check.message);
     }
@@ -744,7 +829,7 @@ async fn install_online(handle: AppHandle, app: State<'_, App>) -> Result<Status
         if !got.eq_ignore_ascii_case(&pkg.sha256) {
             return Err("The download doesn't match its checksum, so nothing was changed. Try again.".into());
         }
-        install_zip(&|s, d, t| emit(&h2, s, d, t), &root, &t2)
+        install_zip(&|s, d, t| emit(&h2, s, d, t), &layout, &t2)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -758,7 +843,7 @@ async fn install_online(handle: AppHandle, app: State<'_, App>) -> Result<Status
 #[tauri::command]
 async fn install_file(window: tauri::WebviewWindow, handle: AppHandle, app: State<'_, App>, path: Option<String>, force: bool) -> Result<serde_json::Value, String> {
     let _busy = begin(&app)?;
-    let root = root_or_err(&app)?;
+    let layout = layout_or_err(&app)?;
     refuse_if_running(&app)?;
     let zip_path = match path {
         Some(p) => PathBuf::from(p),
@@ -775,7 +860,7 @@ async fn install_file(window: tauri::WebviewWindow, handle: AppHandle, app: Stat
         }
     };
     let (cat, _) = app.catalog.lock().unwrap().clone();
-    let check = check_launcher(&root, &cat);
+    let check = check_launcher(&layout, &cat);
     if !check.ok {
         return Err(check.message);
     }
@@ -786,14 +871,15 @@ async fn install_file(window: tauri::WebviewWindow, handle: AppHandle, app: Stat
         return Ok(serde_json::json!({ "unknown": true, "path": zip_path.display().to_string() }));
     }
     let h2 = handle.clone();
-    tauri::async_runtime::spawn_blocking(move || install_zip(&|s, d, t| emit(&h2, s, d, t), &root, &zip_path)).await.map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || install_zip(&|s, d, t| emit(&h2, s, d, t), &layout, &zip_path)).await.map_err(|e| e.to_string())??;
     Ok(serde_json::json!({ "status": status(&app) }))
 }
 
 #[tauri::command]
 async fn restore(app: State<'_, App>) -> Result<Status, String> {
     let _busy = begin(&app)?;
-    let root = root_or_err(&app)?;
+    let layout = layout_or_err(&app)?;
+    let root = layout.home.clone();
     refuse_if_running(&app)?;
     restore_backup(&root)?;
     app.hashes.lock().unwrap().clear();
@@ -802,15 +888,16 @@ async fn restore(app: State<'_, App>) -> Result<Status, String> {
 
 #[tauri::command]
 async fn play(app: State<'_, App>) -> Result<Status, String> {
-    let root = root_or_err(&app)?;
+    let layout = layout_or_err(&app)?;
+    let root = layout.home.clone();
     refuse_if_running(&app).map_err(|_| "The game is already running.".to_owned())?;
     let s = status(&app);
-    let name = s.start.ok_or("No start file found in the BBC-CNF folder: pick one in Settings.")?;
-    let script = root.join(&name);
+    let name = s.start.ok_or("No start file (.cmd or .bat) found in the CNF folder: pick one in Settings.")?;
+    let script = script_path(&layout, &name);
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
     std::process::Command::new(&script)
-        .current_dir(&root)
+        .current_dir(script.parent().unwrap_or(&root))
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
         .map_err(|e| format!("Could not start {name}: {e}"))?;
@@ -819,7 +906,8 @@ async fn play(app: State<'_, App>) -> Result<Status, String> {
 
 #[tauri::command]
 async fn open_folder(app: State<'_, App>) -> Result<(), String> {
-    let root = root_or_err(&app)?;
+    let layout = layout_or_err(&app)?;
+    let root = layout.home.clone();
     std::process::Command::new("explorer").arg(&root).spawn().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -891,79 +979,125 @@ mod tests {
     fn switches_are_written_and_read_back() {
         let dir = std::env::temp_dir().join(format!("bbc-mm-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        write_switch(&dir, "Classic Mode", "classic_mode.free_combat", true).unwrap();
-        write_switch(&dir, "Classic Mode", "classic_mode.free_karma", false).unwrap();
-        write_switch(&dir, "Classic Mode", "classic_mode.free_combat", false).unwrap();
-        write_switch(&dir, "Other", "other.on", true).unwrap();
-        let s = read_switches(&dir);
+        let ini = dir.join("mods.ini");
+        write_switch(&ini, "Classic Mode", "classic_mode.free_combat", true).unwrap();
+        write_switch(&ini, "Classic Mode", "classic_mode.free_karma", false).unwrap();
+        write_switch(&ini, "Classic Mode", "classic_mode.free_combat", false).unwrap();
+        write_switch(&ini, "Other", "other.on", true).unwrap();
+        let s = read_switches(&ini);
         assert_eq!(s.get("classic_mode.free_combat"), Some(&false));
         assert_eq!(s.get("classic_mode.free_karma"), Some(&false));
         assert_eq!(s.get("other.on"), Some(&true));
-        let text = fs::read_to_string(ini_path(&dir)).unwrap();
+        let text = fs::read_to_string(&ini).unwrap();
         assert_eq!(text.matches("; Classic Mode").count(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    fn make_zip(dir: &Path, name: &str, exe: &[u8]) -> PathBuf {
+        let zp = dir.join(name);
+        let mut z = zip::ZipWriter::new(fs::File::create(&zp).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("bin/larp.exe", o).unwrap();
+        z.write_all(exe).unwrap();
+        z.start_file("bin/shader-replace/a.dxil", o).unwrap();
+        z.write_all(b"OURS").unwrap();
+        z.start_file("bin/D3D12/D3D12Core.dll", o).unwrap();
+        z.write_all(b"CORE").unwrap();
+        z.start_file("README.txt", o).unwrap();
+        z.write_all(b"not copied").unwrap();
+        z.finish().unwrap();
+        zp
+    }
+
     #[test]
     fn install_keeps_one_backup_and_restore_puts_it_back() {
         let dir = std::env::temp_dir().join(format!("bbc-mm-inst-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("bin")).unwrap();
-        fs::write(dir.join("bin").join("launcher.exe"), b"ORIGINAL").unwrap();
-        assert_eq!(normalise_root(&dir.join("bin").join("launcher.exe")).unwrap(), dir);
-        let make_zip = |name: &str, exe: &[u8]| {
-            let zp = dir.join(name);
-            let mut z = zip::ZipWriter::new(fs::File::create(&zp).unwrap());
-            let o = zip::write::SimpleFileOptions::default();
-            z.start_file("bin/launcher.exe", o).unwrap();
-            z.write_all(exe).unwrap();
-            z.start_file("bin/extra.dll", o).unwrap();
-            z.write_all(b"EXTRA").unwrap();
-            z.start_file("README.txt", o).unwrap();
-            z.write_all(b"not copied").unwrap();
-            z.finish().unwrap();
-            zp
-        };
+        fs::create_dir_all(dir.join("bin").join("shader-replace")).unwrap();
+        fs::write(dir.join("bin").join("larp.exe"), b"ORIGINAL").unwrap();
+        fs::write(dir.join("bin").join("shader-replace").join("a.dxil"), b"THEIRS").unwrap();
+        assert_eq!(normalise_root(&dir.join("bin").join("larp.exe")).unwrap(), dir);
+        let l = find_layout(&dir).unwrap();
+        assert_eq!(l.ini(), dir.join("mods.ini"));
         let none = |_: &str, _: u64, _: u64| {};
-        install_zip(&none, &dir, &make_zip("a.zip", b"MODDED1")).unwrap();
-        install_zip(&none, &dir, &make_zip("b.zip", b"MODDED2")).unwrap();
-        assert_eq!(fs::read(dir.join("bin").join("launcher.exe")).unwrap(), b"MODDED2");
+        install_zip(&none, &l, &make_zip(&dir, "a.zip", b"MODDED1")).unwrap();
+        install_zip(&none, &l, &make_zip(&dir, "b.zip", b"MODDED2")).unwrap();
+        assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"MODDED2");
+        assert_eq!(fs::read(dir.join("bin").join("shader-replace").join("a.dxil")).unwrap(), b"OURS");
         assert!(!dir.join("README.txt").exists());
-        // The backup still holds the first original, not the first install.
-        assert_eq!(fs::read(dir.join(BACKUP_DIR).join("bin").join("launcher.exe")).unwrap(), b"ORIGINAL");
+        assert_eq!(fs::read(dir.join(BACKUP_DIR).join("bin").join("larp.exe")).unwrap(), b"ORIGINAL");
         restore_backup(&dir).unwrap();
-        assert_eq!(fs::read(dir.join("bin").join("launcher.exe")).unwrap(), b"ORIGINAL");
-        assert!(!dir.join("bin").join("extra.dll").exists());
+        assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"ORIGINAL");
+        assert_eq!(fs::read(dir.join("bin").join("shader-replace").join("a.dxil")).unwrap(), b"THEIRS");
+        assert!(!dir.join("bin").join("D3D12").join("D3D12Core.dll").exists());
         assert!(!dir.join(BACKUP_DIR).exists());
-        // A package with a path outside its folder is refused before anything changes.
         let zp = dir.join("evil.zip");
         let mut z = zip::ZipWriter::new(fs::File::create(&zp).unwrap());
         z.start_file("bin/../../evil.exe", zip::write::SimpleFileOptions::default()).unwrap();
         z.write_all(b"X").unwrap();
         z.finish().unwrap();
-        assert!(install_zip(&none, &dir, &zp).is_err());
+        assert!(install_zip(&none, &l, &zp).is_err());
         assert!(!dir.join(BACKUP_DIR).exists());
         fs::remove_dir_all(&dir).unwrap();
     }
+
     #[test]
-    fn only_bbc_cnf_folders_are_accepted() {
+    fn a_cnf_variant_with_its_launcher_in_the_folder_keeps_its_exe_name() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-flat-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("shader-replace")).unwrap();
+        fs::write(dir.join(CNF_EXE), b"THEIRS").unwrap();
+        fs::write(dir.join("helper.exe"), b"a much bigger helper program than the launcher").unwrap();
+        fs::write(dir.join("play.bat"), b"@echo off").unwrap();
+        let l = find_layout(&dir).unwrap();
+        assert_eq!(l.exe, dir.join(CNF_EXE));
+        assert_eq!(l.dir, dir);
+        assert_eq!(scripts_of(&l), vec!["play.bat".to_owned()]);
+        let mut cat = built_in_catalog();
+        cat.max_launcher = Some("1.0.0".into());
+        let c = check_launcher(&l, &cat);
+        assert!(c.ok, "{c:?}");
+        let none = |_: &str, _: u64, _: u64| {};
+        install_zip(&none, &l, &make_zip(&dir, "a.zip", b"MODDED")).unwrap();
+        assert_eq!(fs::read(dir.join(CNF_EXE)).unwrap(), b"MODDED");
+        assert!(!dir.join("larp.exe").exists());
+        assert_eq!(fs::read(dir.join("shader-replace").join("a.dxil")).unwrap(), b"OURS");
+        restore_backup(&dir).unwrap();
+        assert_eq!(fs::read(dir.join(CNF_EXE)).unwrap(), b"THEIRS");
+        assert!(!dir.join("shader-replace").join("a.dxil").exists());
+        // A plain folder with some program in it is not a CNF folder.
+        let other = dir.join("not-cnf");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("tool.exe"), b"x").unwrap();
+        assert!(find_layout(&other).is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cnf_variants_pass_and_the_other_launcher_family_does_not() {
         let mut cat = built_in_catalog();
         cat.min_launcher = Some("1.0.0".into());
         cat.max_launcher = Some("1.0.0".into());
         let dir = std::env::temp_dir().join(format!("bbc-mm-ver-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::create_dir_all(dir.join("bin").join("shader-replace")).unwrap();
+        fs::write(dir.join("bin").join("larp.exe"), b"x").unwrap();
+        let l = find_layout(&dir).unwrap();
         let build = |line: &str| fs::write(dir.join("BUILD.txt"), format!("{line}\r\nSource: x\r\n")).unwrap();
-        assert!(!check_launcher(&dir, &cat).ok, "no BUILD.txt");
-        build("Launcher v1.1.12 (Windows NVIDIA)");
-        assert!(!check_launcher(&dir, &cat).ok, "another launcher");
+        assert!(check_launcher(&l, &cat).ok, "a CNF build without BUILD.txt");
         build("BBC-CNF v1.0.0 (Windows NVIDIA)");
-        let c = check_launcher(&dir, &cat);
+        let c = check_launcher(&l, &cat);
         assert!(c.ok, "{c:?}");
         assert_eq!(c.version.as_deref(), Some("1.0.0"));
         build("BBC-CNF v1.1.0 (Windows NVIDIA)");
-        assert!(!check_launcher(&dir, &cat).ok, "newer than the mod build");
+        assert!(!check_launcher(&l, &cat).ok, "newer than the mod build");
         build("BBC-CNF v0.9.0 (Windows NVIDIA)");
-        assert!(!check_launcher(&dir, &cat).ok, "older");
+        assert!(!check_launcher(&l, &cat).ok, "older");
+        build("Launcher Community Enhanced Fork v1.1.12 (Windows NVIDIA)");
+        assert!(!check_launcher(&l, &cat).ok, "the other family by its BUILD.txt");
+        fs::remove_file(dir.join("BUILD.txt")).unwrap();
+        fs::create_dir_all(dir.join("bin").join("shader-replace").join(OTHER_FAMILY_SHADERS)).unwrap();
+        assert!(!check_launcher(&l, &cat).ok, "the other family by its second shader set");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

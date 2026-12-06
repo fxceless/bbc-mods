@@ -3,8 +3,8 @@
   "base": "BBC-CNF v1.0.0",
   "package": {
     "file": "bbc-launcher-0.3.0.zip",
-    "sha256": "6eb3e5f532cf4467dee26120e8115bad176396240b3005fdd3ab1ed07afc16a5",
-    "size": 5808525,
+    "sha256": "22ca0d41160794305a05e8e0ee1e0851dca7653ad8edab7a0fd3dcc0924e7966",
+    "size": 13275285,
     "exe_sha256": "7a1d20326e6ab038e76c3a01c8d8cda55ea30c314fcb06f3a0e2794537d42c91"
   },
   "previous": [],

@@ -3,7 +3,8 @@
     python tools/make-release.py --exe <path to the built launcher exe> --version 0.3.0 --out <folder>
 
 Writes into <folder>:
-  bbc-launcher-<version>.zip   bin/<exe name> (what the manager puts into the player's bin folder)
+  bbc-launcher-<version>.zip   bin/<exe name> + the --runtime files under bin/ (what the manager puts into the
+                               player's launcher folder: shader-replace, D3D12, C++ runtime)
   catalog.json                 manager/catalog.json with this version, the zip's and the exe's sha256
 
 and copies catalog.json over manager/catalog.json, so the next manager build knows this release even
@@ -33,6 +34,7 @@ def main() -> None:
     ap.add_argument("--version", required=True)
     ap.add_argument("--base", default=None, help="launcher version the build is made from, e.g. v1.1.12")
     ap.add_argument("--out", required=True, type=pathlib.Path)
+    ap.add_argument("--runtime", type=pathlib.Path, default=None, help="folder whose files go into bin/ beside the exe")
     a = ap.parse_args()
 
     a.out.mkdir(parents=True, exist_ok=True)
@@ -42,6 +44,12 @@ def main() -> None:
     info.compress_type = zipfile.ZIP_DEFLATED
     with zipfile.ZipFile(zpath, "w") as z:
         z.writestr(info, a.exe.read_bytes(), compresslevel=9)
+        if a.runtime:
+            for f in sorted(a.runtime.rglob("*")):
+                if f.is_file():
+                    ri = zipfile.ZipInfo("bin/" + f.relative_to(a.runtime).as_posix(), date_time=(2026, 1, 1, 0, 0, 0))
+                    ri.compress_type = zipfile.ZIP_DEFLATED
+                    z.writestr(ri, f.read_bytes(), compresslevel=9)
 
     cat_path = HERE / "manager" / "catalog.json"
     cat = json.loads(cat_path.read_text(encoding="utf-8"))
