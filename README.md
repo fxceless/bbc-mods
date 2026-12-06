@@ -19,37 +19,45 @@ executable it was not written for (it logs a warning instead).
 
 ---
 
-## Option 1: Ready-made download (no programming needed)
+## Download
 
-1. Open the **[Releases](../../releases)** page and download the newest `bbc-mods-*.zip`.
-2. Close the game if it is running.
-3. Open the folder where your launcher is installed (the folder holding your launcher's `.exe`).
-   **Make a backup copy of that `.exe` first** (for example rename it to `launcher-backup.exe`).
-4. Extract the zip **into that same folder** and allow it to replace the existing file.
-5. Start the game the way you always do.
-6. In game, press **ESC** (or **Menu** on a controller). Below **Settings** you now see
-   **PC Port Settings** and **Mod Settings**.
+Every module is in the **[Releases](../../releases)** page as a `.zip` (the newest is at the top).
+You do not need git: download the zip, then follow the install steps below. Each gameplay mod comes
+as its own zip, so you add only the ones you want.
 
-To undo everything, put your backup `.exe` back.
+What you need:
 
-> If the two entries do not appear: your executable version is not the one these mods were made
-> for. Nothing was changed; the launcher's log says `pause entries: ... nothing installed`.
+* your launcher's **source code** (the Rust workspace you build your launcher from);
+* **Rust** (<https://rustup.rs>, default options);
+* **Visual Studio 2022** with the *Desktop development with C++* workload, the **same version** your
+  launcher's release was built with (see the note in Step 4).
 
 ---
 
-## Option 2: Build it into your own launcher (Rust)
+## Install (step by step)
 
-### Step 1: Add the crate
+### Step 1: Unpack
 
-Clone this repository next to your launcher's source and add it to the `Cargo.toml` of the crate
-that starts the executable:
+Extract the zip so the `bbc-mods` folder sits **next to** your launcher's source folder:
+
+```
+my-stuff\
+  my-launcher\      <- your launcher's source (has Cargo.toml in it)
+  bbc-mods\         <- from the zip (has Cargo.toml, src\, README.md)
+```
+
+### Step 2: Add the crate
+
+Open the `Cargo.toml` of the crate in your launcher that starts the executable (the one with the
+run routine that maps it) and add this line under `[dependencies]` (fix the `../` count so the
+path points at the `bbc-mods` folder):
 
 ```toml
 [dependencies]
 bbc-mods = { path = "../bbc-mods" }
 ```
 
-### Step 2: Install it before the executable starts
+### Step 3: Install it before the executable starts
 
 In your launcher's run routine, right after the executable is mapped and its imports are bound,
 and **before** jumping to its entry point:
@@ -76,11 +84,25 @@ bbc_mods::pause_entries::install(image_base);
 * **PC Port Settings** only appears when you gave a settings provider.
 * **Mod Settings** only appears when at least one mod registered a switch.
 
-### Step 3: Build
+### Step 4: Build
+
+Open **x64 Native Tools Command Prompt for VS 2022** from the Start menu, go to your launcher's
+folder and build:
 
 ```powershell
+cd C:\path\to\my-launcher
 cargo build --release
 ```
+
+Your new `.exe` is in `target\release\`. **Back up the `.exe` you play with now**, then copy the
+new one (and any other files your launcher's build produces next to it) over it.
+
+### Step 5: Check it in game
+
+Start the game the way you always do and press **ESC** (or **Menu** on a controller). Below
+**Settings** you now see **PC Port Settings** (if you gave a settings provider) and **Mod
+Settings** (if you installed a mod with switches). If they are missing, the launcher's log says
+why (search it for `pause entries:`). To undo everything, put your backup `.exe` back.
 
 > **Important:** build with the **same C++ compiler version** your launcher's official release
 > was built with (if your launcher compiles any C++ through `build.rs`). A different compiler
