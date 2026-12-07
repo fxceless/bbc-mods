@@ -78,6 +78,22 @@
           "needs": null
         }
       ]
+    },
+    {
+      "id": "undress",
+      "name": "Undress",
+      "version": "0.1.0",
+      "tag": "GAMEPLAY",
+      "always_on": false,
+      "description": "A Clothing entry in the loadout wheel's Items tab, next to Headwear and Eyewear. Cycle Top, Bottoms, Shoes, Bra and Underwear like hats, and take each one off or put it back on. Works on whoever you play. LARP v1.2.3 only for now.",
+      "switches": [
+        {
+          "key": "undress.on",
+          "label": "Clothing in the wheel",
+          "help": "Adds the Clothing entry to the loadout wheel's Items tab.",
+          "needs": null
+        }
+      ]
     }
   ],
   "builds": [
@@ -97,9 +113,9 @@
       "launcher": "1.2.3",
       "package": {
         "file": "bbc-launcher-larp-v1.2.3.zip",
-        "sha256": "b9e405958481b14d8876ec9568645215779a86f801444334e05de8293bb0fbac",
-        "size": 6604608,
-        "exe_sha256": "dc7f8fd943a81fd6518a33e8667743e6da355db9d19a0d5e344334f1f7705ea2"
+        "sha256": "283549e12d39fde09b8209c30ac85553cb9df74ac5268455d291e4dd35d9b946",
+        "size": 6606333,
+        "exe_sha256": "998010c81415d6cba179f3629b633a34ed9baf3a0e99253909a3fc358aead8a2"
       },
       "previous": [
         {
@@ -109,6 +125,10 @@
         {
           "version": "0.4.0",
           "exe_sha256": "b91ec92db87fc340926baf4abc36d390a788a1ed4ae41a229f3eaa462a802245"
+        },
+        {
+          "version": "0.4.0",
+          "exe_sha256": "dc7f8fd943a81fd6518a33e8667743e6da355db9d19a0d5e344334f1f7705ea2"
         },
         {
           "version": "0.4.0",
