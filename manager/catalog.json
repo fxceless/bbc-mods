@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "base": "BBC-CNF v1.0.0",
   "package": {
     "file": "bbc-launcher-0.3.0.zip",
@@ -17,7 +17,7 @@
       "version": "0.2.0",
       "tag": "MENU",
       "always_on": true,
-      "description": "A PC Port Settings entry in the pause menu (ESC), right below Settings. It opens your launcher's own settings (graphics, upscaler, frame rate and more) as real in-game rows, with controller and keyboard, and changes take effect at once.",
+      "description": "A PC Port Settings entry in the pause menu (ESC), right below Settings. It opens your launcher's own settings (graphics, upscaler, frame rate and more) as real in-game rows, with controller and keyboard, and changes take effect at once. (BBC-CNF only: LARP v1.2.x keeps its own F10 menu.)",
       "switches": []
     },
     {
@@ -78,6 +78,19 @@
           "needs": null
         }
       ]
+    }
+  ],
+  "builds": [
+    {
+      "family": "LARP",
+      "launcher": "1.2.2",
+      "package": {
+        "file": "bbc-launcher-larp-v1.2.2.zip",
+        "sha256": "f6301eb2797c519c50e761a680ce9af5f7988ca5f41eca70ee4e5ba45ff8a106",
+        "size": 6552119,
+        "exe_sha256": "14819c63d9042118c21bd44d60fe5ad0e5e1f026a652a2fd5408b647130ec755"
+      },
+      "previous": []
     }
   ]
 }

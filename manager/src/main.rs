@@ -40,7 +40,24 @@ struct Catalog {
     min_launcher: Option<String>,
     #[serde(default)]
     max_launcher: Option<String>,
+    /// "Launcher + all mods" builds for other launchers, one per launcher version (e.g. LARP v1.2.2): the manager
+    /// picks the one matching the player's BUILD.txt.
+    #[serde(default)]
+    builds: Vec<LauncherBuild>,
     mods: Vec<ModInfo>,
+}
+
+/// One "launcher + all mods" build for one launcher release.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct LauncherBuild {
+    /// The launcher's name as its BUILD.txt starts, e.g. "LARP".
+    family: String,
+    /// The launcher release it is built from, e.g. "1.2.2".
+    launcher: String,
+    package: Package,
+    /// Earlier mod builds for the same launcher release (recognised as installed, offered an update).
+    #[serde(default)]
+    previous: Vec<Known>,
 }
 
 /// The launcher build: one zip whose `bin/` files go into the player's `bin\`.
@@ -186,7 +203,7 @@ fn normalise_root(picked: &Path) -> Result<PathBuf, String> {
     if find_layout(&p).is_some() {
         Ok(p)
     } else {
-        Err("That does not look like a CNF folder. Pick the folder you play from: BBC-CNF's (with start.cmd and a \"bin\" folder), or another CNF build's (with its launcher .exe and a \"shader-replace\" folder).".into())
+        Err("That does not look like a launcher folder. Pick the folder you play from: LARP's or BBC-CNF's (with a \"bin\" folder holding larp.exe), or another CNF build's (with its launcher .exe and a \"shader-replace\" folder).".into())
     }
 }
 
@@ -203,7 +220,11 @@ fn start_scripts(root: &Path) -> Vec<String> {
                 // The folder-setup script is not a way to start the game.
                 .filter(|n| {
                     let l = n.to_ascii_lowercase();
-                    !l.starts_with("configure") && !l.starts_with("import-cache")
+                    !l.starts_with("configure")
+                        && !l.starts_with("import-cache")
+                        // LARP's administrator helpers (Defender exclusion, driver shader heap) start no game.
+                        && !l.contains("defender")
+                        && !l.contains("runasadmin")
                 })
                 .collect()
         })
@@ -242,6 +263,31 @@ fn version_in(line: &str) -> Option<(u32, u32, u32)> {
     None
 }
 
+/// The first line of the folder's BUILD.txt ("" when there is none).
+fn build_line(layout: &Layout) -> String {
+    fs::read_to_string(layout.home.join("BUILD.txt"))
+        .ok()
+        .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// A LARP release names itself on BUILD.txt's first line: "LARP v1.2.2 (FULL — Windows NVIDIA (main))".
+fn larp_version(line: &str) -> Option<(u32, u32, u32)> {
+    if line.trim_start().to_ascii_uppercase().starts_with("LARP V") { version_in(line) } else { None }
+}
+
+fn larp_build(cat: &Catalog, v: (u32, u32, u32)) -> Option<&LauncherBuild> {
+    cat.builds.iter().find(|b| b.family.eq_ignore_ascii_case("LARP") && parse_version(&b.launcher) == Some(v))
+}
+
+/// The mod build for this folder's launcher: the LARP build of its version, else the CNF build.
+fn package_for(layout: &Layout, cat: &Catalog) -> Option<Package> {
+    match larp_version(&build_line(layout)) {
+        Some(v) => larp_build(cat, v).map(|b| b.package.clone()),
+        None => cat.package.clone(),
+    }
+}
+
 /// The second shader set only the other launcher family's releases (v1.1.6 and later) carry.
 const OTHER_FAMILY_SHADERS: &str = "heap-2097152";
 
@@ -249,11 +295,8 @@ const OTHER_FAMILY_SHADERS: &str = "heap-2097152";
 /// goes into any CNF variant: BBC-CNF itself, or another CNF build. The other launcher family
 /// (its releases name themselves "Enhanced Fork" and carry a second shader set) is refused.
 fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
-    let first_line = fs::read_to_string(layout.home.join("BUILD.txt"))
-        .ok()
-        .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned));
     let want = cat.max_launcher.clone().unwrap_or_else(|| cat.base.clone());
-    let line = first_line.unwrap_or_default();
+    let line = build_line(layout);
     let is_bbc_cnf = line.to_ascii_uppercase().contains("BBC-CNF");
     let amd = line.to_ascii_lowercase().contains("amd");
     let version = version_in(&line);
@@ -261,7 +304,24 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
     let exe_name = layout.exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let fail = |message: String| LauncherCheck { version: shown.clone(), amd, ok: false, message };
     if amd {
-        return fail("This is an AMD build. The mods are made for the NVIDIA build of CNF.".into());
+        return fail("This is an AMD build. The mods are made for the NVIDIA builds.".into());
+    }
+    if let Some(v) = larp_version(&line) {
+        let v_text = format!("{}.{}.{}", v.0, v.1, v.2);
+        if larp_build(cat, v).is_some() {
+            return LauncherCheck {
+                version: shown.clone(),
+                amd,
+                ok: true,
+                message: format!(
+                    "LARP v{v_text} found: works with mods. Installing puts LARP v{v_text} with the mods in its place (your files are backed up)."
+                ),
+            };
+        }
+        let out: Vec<String> =
+            cat.builds.iter().filter(|b| b.family.eq_ignore_ascii_case("LARP")).map(|b| format!("v{}", b.launcher)).collect();
+        let now = if out.is_empty() { String::new() } else { format!(" (out now for LARP {})", out.join(", ")) };
+        return fail(format!("Your launcher is LARP v{v_text}. A mod build for it isn't out yet{now}."));
     }
     if !is_bbc_cnf {
         let other_family = line.to_ascii_lowercase().contains("enhanced fork")
@@ -442,13 +502,19 @@ fn status(app: &App) -> Status {
     let exe = layout.as_ref().map(|l| l.exe.clone());
     let hash = exe.as_ref().and_then(|e| exe_hash(app, e));
     let installed = hash.as_ref().and_then(|h| {
-        if catalog.package.as_ref().is_some_and(|p| p.exe_sha256.eq_ignore_ascii_case(h)) {
-            Some(catalog.version.clone())
-        } else {
-            catalog.previous.iter().find(|k| k.exe_sha256.eq_ignore_ascii_case(h)).map(|k| k.version.clone())
+        let current = catalog.package.iter().chain(catalog.builds.iter().map(|b| &b.package));
+        if current.into_iter().any(|p| p.exe_sha256.eq_ignore_ascii_case(h)) {
+            return Some(catalog.version.clone());
         }
+        catalog
+            .previous
+            .iter()
+            .chain(catalog.builds.iter().flat_map(|b| b.previous.iter()))
+            .find(|k| k.exe_sha256.eq_ignore_ascii_case(h))
+            .map(|k| k.version.clone())
     });
-    let up_to_date = installed.as_deref() == Some(catalog.version.as_str()) && catalog.package.is_some();
+    let has_build = layout.as_ref().is_some_and(|l| package_for(l, &catalog).is_some());
+    let up_to_date = installed.as_deref() == Some(catalog.version.as_str()) && has_build;
     let exe_name = exe.as_ref().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned());
     let running = exe_name.as_deref().is_some_and(process_running);
     let scripts = layout.as_ref().map(scripts_of).unwrap_or_default();
@@ -459,6 +525,7 @@ fn status(app: &App) -> Status {
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case("start.cmd")).cloned())
+        .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case("series-x.cmd")).cloned())
         .or_else(|| scripts.first().cloned());
     Status {
         root: root.as_ref().map(|r| r.display().to_string()),
@@ -748,6 +815,10 @@ async fn get_status(app: State<'_, App>) -> Result<Status, String> {
 async fn refresh_catalog(app: State<'_, App>) -> Result<Status, String> {
     let fetched = tauri::async_runtime::spawn_blocking(fetch_catalog).await.map_err(|e| e.to_string())?;
     match fetched {
+        // An online list older than the one built into this manager (a release made before it) does not replace it.
+        Ok((cat, _)) if parse_version(&cat.version) < parse_version(&built_in_catalog().version) => {
+            *app.catalog.lock().unwrap() = (built_in_catalog(), "built-in")
+        }
         Ok((cat, _)) => *app.catalog.lock().unwrap() = (cat, "online"),
         Err(e) => {
             *app.catalog.lock().unwrap() = (built_in_catalog(), "built-in");
@@ -817,7 +888,7 @@ async fn install_online(handle: AppHandle, app: State<'_, App>) -> Result<Status
     if !check.ok {
         return Err(check.message);
     }
-    let pkg = cat.package.clone().ok_or("This release has no launcher download yet.")?;
+    let pkg = package_for(&layout, &cat).ok_or("This release has no launcher download for your launcher yet.")?;
     let url = assets.get(&pkg.file).cloned().ok_or("The release is missing its launcher download.")?;
     let tmp = std::env::temp_dir().join(format!("bbc-mod-manager-{}.zip", std::process::id()));
     let h2 = handle.clone();
@@ -866,7 +937,7 @@ async fn install_file(window: tauri::WebviewWindow, handle: AppHandle, app: Stat
     }
     let zp = zip_path.clone();
     let got = tauri::async_runtime::spawn_blocking(move || sha256_file(&zp)).await.map_err(|e| e.to_string())??;
-    let known = cat.package.as_ref().is_some_and(|p| p.sha256.eq_ignore_ascii_case(&got));
+    let known = package_for(&layout, &cat).is_some_and(|p| p.sha256.eq_ignore_ascii_case(&got));
     if !known && !force {
         return Ok(serde_json::json!({ "unknown": true, "path": zip_path.display().to_string() }));
     }
@@ -915,7 +986,7 @@ async fn open_folder(app: State<'_, App>) -> Result<(), String> {
 #[tauri::command]
 async fn open_cnf() -> Result<(), String> {
     std::process::Command::new("explorer")
-        .arg(format!("https://github.com/{OWNER}/BBC-CNF/releases"))
+        .arg("https://github.com/larpcity/larp/releases")
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1070,6 +1141,35 @@ mod tests {
         fs::create_dir_all(&other).unwrap();
         fs::write(other.join("tool.exe"), b"x").unwrap();
         assert!(find_layout(&other).is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn larp_releases_get_the_build_of_their_version() {
+        let mut cat = built_in_catalog();
+        let pkg = |s: &str| Package { file: format!("{s}.zip"), sha256: s.into(), size: 1, exe_sha256: format!("exe-{s}") };
+        cat.builds = vec![LauncherBuild { family: "LARP".into(), launcher: "1.2.2".into(), package: pkg("v122"), previous: vec![] }];
+        let dir = std::env::temp_dir().join(format!("bbc-mm-larp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin").join("shader-replace")).unwrap();
+        fs::write(dir.join("bin").join("larp.exe"), b"x").unwrap();
+        for s in ["series-x.cmd", "series-s.cmd", "configure.cmd", "2b-Optional-Defender-Exclusion-RunAsAdmin.bat"] {
+            fs::write(dir.join(s), b"@echo off").unwrap();
+        }
+        let l = find_layout(&dir).unwrap();
+        assert_eq!(scripts_of(&l), vec!["series-s.cmd".to_owned(), "series-x.cmd".to_owned()]);
+        let build = |line: &str| fs::write(dir.join("BUILD.txt"), format!("{line}\r\nBranch: main\r\n")).unwrap();
+        build("LARP v1.2.2 (FULL \u{2014} Windows NVIDIA (main))");
+        let c = check_launcher(&l, &cat);
+        assert!(c.ok, "{c:?}");
+        assert_eq!(c.version.as_deref(), Some("1.2.2"));
+        assert_eq!(package_for(&l, &cat).map(|p| p.file), Some("v122.zip".to_owned()));
+        build("LARP v1.2.3 (FULL \u{2014} Windows NVIDIA (main))");
+        let c = check_launcher(&l, &cat);
+        assert!(!c.ok && c.message.contains("v1.2.2"), "{c:?}");
+        assert!(package_for(&l, &cat).is_none());
+        build("LARP v1.2.2 (FULL \u{2014} Windows AMD (amd-test))");
+        assert!(!check_launcher(&l, &cat).ok, "AMD");
         fs::remove_dir_all(&dir).unwrap();
     }
 
