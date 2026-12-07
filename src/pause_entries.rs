@@ -864,7 +864,26 @@ unsafe fn inject_entries(base: usize) -> bool {
     true
 }
 
+/// Texts mods serve through the game's own text lookup: their own label hashes, or a stock key a mod overrides for
+/// a while (e.g. a prompt). Set with [`set_label`]; read without waiting by the lookup hook.
+static LABELS: std::sync::Mutex<Vec<(u32, &'static std::ffi::CStr)>> = std::sync::Mutex::new(Vec::new());
+
+/// Serves `text` for the game text key `hash` (None stops serving it, the game's own text returns).
+/// Needs the pause entries installed (they place the text-lookup hook).
+pub fn set_label(hash: u32, text: Option<&'static std::ffi::CStr>) {
+    let mut l = LABELS.lock().unwrap_or_else(|e| e.into_inner());
+    l.retain(|(h, _)| *h != hash);
+    if let Some(t) = text {
+        l.push((hash, t));
+    }
+}
+
 unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u32) -> *const c_char {
+    if let Ok(l) = LABELS.try_lock()
+        && let Some((_, t)) = l.iter().find(|(h, _)| *h == hash)
+    {
+        return t.as_ptr();
+    }
     match hash {
         HASH_PC_PORT => return c"PC Port Settings".as_ptr(),
         HASH_MODS => return c"Mod Settings".as_ptr(),
