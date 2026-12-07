@@ -97,14 +97,22 @@
       "launcher": "1.2.3",
       "package": {
         "file": "bbc-launcher-larp-v1.2.3.zip",
-        "sha256": "c0da70b40ebfa4ce59365207a58ef27eecac132c8fa2a14aa8777c814a23cf27",
-        "size": 6588632,
-        "exe_sha256": "b91ec92db87fc340926baf4abc36d390a788a1ed4ae41a229f3eaa462a802245"
+        "sha256": "b9e405958481b14d8876ec9568645215779a86f801444334e05de8293bb0fbac",
+        "size": 6604608,
+        "exe_sha256": "dc7f8fd943a81fd6518a33e8667743e6da355db9d19a0d5e344334f1f7705ea2"
       },
       "previous": [
         {
           "version": "0.4.0",
           "exe_sha256": "08a5ee5b1cf917b3e0672fab4c08b8d02a4c4895fd3d0b5dee7bbb3e0b5b5e0c"
+        },
+        {
+          "version": "0.4.0",
+          "exe_sha256": "b91ec92db87fc340926baf4abc36d390a788a1ed4ae41a229f3eaa462a802245"
+        },
+        {
+          "version": "0.4.0",
+          "exe_sha256": "f46ce7a0673052edb609a99bcf95d6ad800a86ae7015be2e3c2c3e38318d6da1"
         }
       ]
     }
