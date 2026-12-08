@@ -345,7 +345,12 @@ fn build_line(layout: &Layout) -> String {
 }
 
 fn larp_version(line: &str) -> Option<(u32, u32, u32)> {
-    if line.trim_start().to_ascii_uppercase().starts_with("LARP V") { version_in(line) } else { None }
+    let up = line.trim_start().to_ascii_uppercase();
+    if up.starts_with("LARP V") || up.starts_with("LARPCITY V") || up.starts_with("LARPCITY ") {
+        version_in(line)
+    } else {
+        None
+    }
 }
 
 fn larp_build(cat: &Catalog, v: (u32, u32, u32)) -> Option<&LauncherBuild> {
@@ -371,7 +376,8 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
     let exe_name = layout.exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let has_universal = cat.universal.is_some();
 
-    let other_family = !is_bbc_cnf
+    let other_family = !has_universal
+        && !is_bbc_cnf
         && larp_version(&line).is_none()
         && (line.to_ascii_lowercase().contains("enhanced fork")
             || layout.dir.join("shader-replace").join(OTHER_FAMILY_SHADERS).is_dir());
@@ -1859,6 +1865,29 @@ mod tests {
         // Clicking Restore must NOT overwrite v1.2.4 with v1.2.3!
         restore_backup(&l).unwrap();
         assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"STOCK_124");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn larpcity_v124_with_heap_shaders_is_recognized() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-v124-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin").join("shader-replace").join(OTHER_FAMILY_SHADERS)).unwrap();
+        fs::write(dir.join("bin").join("larp.exe"), b"STOCK_124").unwrap();
+        fs::write(dir.join("BUILD.txt"), "LarpCity v1.2.4 - Windows NVIDIA (FULL)\r\n").unwrap();
+        let l = find_layout(&dir).unwrap();
+        assert_eq!(larp_version(&build_line(&l)), Some((1, 2, 4)));
+        let mut cat = built_in_catalog();
+        cat.universal = Some(UniversalPackage {
+            file: "bbc-mods-universal-0.5.1.zip".into(),
+            sha256: "a".into(),
+            size: 1,
+            loader_sha256: "b".into(),
+            payload_sha256: "c".into(),
+            previous: vec![],
+        });
+        let c = check_launcher(&l, &cat);
+        assert!(c.ok && c.universal && c.family == "LARP" && c.version.as_deref() == Some("1.2.4"), "{c:?}");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

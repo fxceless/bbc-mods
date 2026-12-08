@@ -249,16 +249,19 @@ function renderInstall() {
   $("step2").classList.toggle("done", !!S.installed);
   $("btn-install").textContent = btn;
   $("btn-install").disabled = !S.root || busy || S.running || blocked;
-  // Local .zip install stays available whenever a valid folder is picked (so universal DLL zips always work).
+  // Local .zip manual install link is only shown once a valid folder is picked.
+  $("btn-zip").hidden = !S.root || blocked;
   $("btn-zip").disabled = !S.root || busy || S.running;
   const found = S.launcher && S.launcher.ok ? S.launcher.message + " " : "";
   $("btn-getcnf").hidden = !blocked;
-  const baseDesc = S.launcher && S.launcher.universal
-    ? "Universal mode leaves bin\\larp.exe untouched so LARP updates never break your mods."
-    : S.launcher && S.launcher.family === "LARP"
-      ? `Works with LARP v${S.launcher.version || ""}. Original files are backed up in bbc-backup first.`
-      : `Made for ${S.catalog.base}. Original files are backed up in bbc-backup first.`;
-  $("install-hint").textContent = `${found}${baseDesc}`;
+  const baseDesc = !S.root
+    ? "Downloads and installs mod support automatically from github.com/fxceless/bbc-mods."
+    : blocked
+      ? ""
+      : S.launcher && S.launcher.universal
+        ? "Leaves bin\\larp.exe untouched so future LARP updates keep your mods working."
+        : "Original files are backed up in bbc-backup first so you can restore anytime.";
+  $("install-hint").textContent = `${found}${baseDesc}`.trim();
   // Step 3/4
   $("step3").classList.toggle("done", !!S.installed && Object.values(S.switches).some(Boolean));
   $("btn-restore").disabled = !S.backup || busy || S.running;
