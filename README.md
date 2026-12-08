@@ -1,175 +1,80 @@
 # bbc-mods
 
-In-game menus and pick-your-own gameplay mods, written as drop-in Rust modules for a Windows
-compatibility layer (a launcher that maps the executable and runs it on PC).
+In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, and **BBC Mod Manager** for **[LarpCity (LARP)](https://github.com/larpcity/larp/releases)**.
 
-What you get:
+## Included Mods
 
 | Module | What it does |
 | --- | --- |
-| **Pause entries** (`src/pause_entries.rs`) | Adds **PC Port Settings** and **Mod Settings** to the pause menu (ESC), directly below **Settings**. |
-| **Native settings screen** (`src/native_screen.rs`) | Both entries open the executable's *own* Settings screen (the same one its Settings entry opens), with real tabs, sliders and toggles, controller and keyboard, and changes take effect immediately with no restart. |
-| **Mod switches** (`src/switches.rs`) | The contents of **Mod Settings**: every installed mod gets its own tab of on/off switches. Your choices are saved to `mods.ini` and come back at the next start. |
-| **Settings bridge** (`src/settings.rs`) | The contents of **PC Port Settings**: your launcher's own settings (graphics, upscaler, frame rate, …), shown as native rows. |
-| **Classic Mode** (`mods/classic-mode`, **separate download**) | Optional gameplay mod with four switches in its own **Mod Settings** tab: **Free combat** (guns work everywhere: no-weapon areas, calm zones and protected targets no longer stop you), **Kill essential characters** and **Kill mission allies** (both need Free combat on), **Free karma** (no negative reputation or relationship changes). |
-| **First Person** (`mods/first-person`, **separate download**) | Optional gameplay mod: first-person camera on foot and in vehicles, as camera view 4 of the game's own camera change (hold D-pad down + X; keyboard Z or Down arrow + Space), or F4 directly. One switch in its own **Mod Settings** tab. |
+| **Mod Settings** (`src/pause_entries.rs`, `src/native_screen.rs`, `src/switches.rs`) | Adds a native **Mod Settings** entry to the pause menu (ESC), directly below **Settings**. Every installed mod gets its own tab with toggles and choices, controller and keyboard support, instant live changes (no restart), and persistence in `mods.ini`. |
+| **Classic Mode** (`mods/classic-mode`) | Play it the old-school way. Four independent switches in **Mod Settings**: **Free combat** (guns work everywhere — no-weapon areas, calm zones, and protected targets no longer stop you), **Kill essential characters**, **Kill mission allies**, and **Free karma** (no negative reputation or relationship changes). |
+| **First Person** (`mods/first-person`) | First-person camera on foot and in vehicles as camera view 4 of the game's own camera selector (hold D-pad down + X, or keyboard Z / Down arrow + Space), or press **F4** directly. Stays on while aiming, shooting, and entering/exiting vehicles. |
 
-This repository contains no game files, assets or executable code from the game. Every module
-checks the bytes of each function it patches before touching anything, and does nothing on an
-executable it was not written for (it logs a warning instead).
+This repository contains no game files, assets, or executable code from the game. Every module verifies the target function bytes before patching anything and cleanly skips if bytes do not match.
 
 ---
 
-## Which launcher you need: BBC-CNF (or any CNF build)
+## Launcher Support: LarpCity (LARP)
 
-The mods are made for **BBC-CNF** (the 30 fps build), and that is the default for everything here:
-**[BBC-CNF releases](../../../BBC-CNF/releases)**. Install BBC-CNF first (its zip, `configure.cmd`, `start.cmd`),
-play it once, then add the mods with the manager below.
+Mods are loaded via a **universal, version-independent DLL loader** (`bin\xinput1_4.dll` + `bin\bbc_mods.dll`):
 
-Already playing another **CNF build**? The manager works there too: it puts BBC-CNF with the mods in place of
-that build's launcher (keeping the launcher's file name, so your shortcut or `.bat` still works) together with
-the shader files it needs, and keeps your originals in a backup that **Restore** puts back.
-
-| Launcher | Works? |
-| --- | --- |
-| **BBC-CNF v1.0.0** | **Yes: tested. This is the one.** |
-| Another CNF build (its launcher `.exe` beside a `shader-replace` folder) | Yes: it becomes BBC-CNF + mods (backed up first). |
-| A launcher from another family (its release calls itself "Enhanced Fork") | **No.** The manager refuses it and points you to BBC-CNF. |
-| AMD builds | **No:** the mod build is for NVIDIA cards. |
+- **Never replaces or modifies `bin\larp.exe`** — you keep the official stock executable straight from **[larpcity/larp releases](https://github.com/larpcity/larp/releases)**.
+- **Works across LARP updates** (`v1.2.2`, `v1.2.3`, `v1.2.4`, `v1.2.5+`, both **NVIDIA** and **AMD** builds) without waiting for a launcher rebuild.
+- **Supports extra drop-in DLL plugins** in `<LARP folder>\mods\*.dll` exporting `extern "C" fn bbc_mod_init(base: usize, tls_index: u32)`.
 
 ---
 
-## The easy way: BBC Mod Manager (no building, no tools)
+## The Easy Way: BBC Mod Manager (No Building Needed)
 
-1. Open the **[Releases](../../releases)** page and download **`BBC-Mod-Manager.exe`** from the newest release.
-2. Double-click it. Windows may say *"Windows protected your PC"* because the program is not signed:
-   click **More info**, then **Run anyway**.
-3. **Install** tab, step 1: click **Browse** and pick the **CNF** folder you play from (BBC-CNF's, with `start.cmd`
-   and a `bin` folder inside, or another CNF build's). No BBC-CNF yet? The manager's **Get BBC-CNF** button opens its download page.
-4. Step 2: click **Install**. The manager downloads the BBC-CNF build that has every mod inside (all
-   switched off), checks it, copies your original files to a `bbc-backup` folder, and puts the new
-   build in place. It takes about a minute.
-5. **Mods** tab: switch on what you want. Press **Play** to start the game with your usual start file.
-   In game you can change the same switches in the pause menu under **Mod Settings**.
+1. Open **[Releases](../../releases)** and download **`BBC-Mod-Manager.exe`** from the latest release.
+2. Run it. *(If Windows SmartScreen warns because the exe is unsigned, click **More info → Run anyway**.)*
+3. **Install** tab, Step 1: Click **Browse** and pick your **LARP** folder (the folder containing `bin\larp.exe` and `BUILD.txt`). No LARP yet? Click **Get LARP**.
+   - When a newer upstream release is out on **[larpcity/larp](https://github.com/larpcity/larp/releases)**, Step 1 shows an **Update to vX.Y.Z** button that updates LARP in place while keeping your mods, `mods.ini`, saves (`data\`), and shader cache (`cache\`) intact.
+4. Step 2: Click **Install**. The manager downloads the universal mod package (`bbc-mods-universal-*.zip`), verifies its SHA-256 checksum, and installs `bin\xinput1_4.dll` and `bin\bbc_mods.dll`.
+5. **Mods** tab: Toggle the mods you want and click **Play**. You can also toggle them live in-game under **Pause Menu → Mod Settings**.
 
-To undo everything: **Install** tab, **Restore**. Your original files go back exactly as they were.
-
-The manager works with the mouse, the keyboard (arrows, Enter, Esc, Q / E for tabs, P to play) or a
-controller (D-pad, A / B, LB / RB, Start). It only downloads from this repository's releases, checks
-every download's sha256 before it changes anything, needs no administrator rights and changes nothing
-outside your launcher folder. Needs Windows 10 or 11 (with the WebView2 runtime, which Windows 11
-already has). The mod build is made for **BBC-CNF v1.0.0**.
-
-The manager's source is in [`manager/`](manager) (Rust + Tauri). Build it with `cargo build --release`
-in that folder.
+- **Automatic updates**: On launch, BBC Mod Manager checks `fxceless/bbc-mods` for newer mod packs (toggleable under **Settings → Updates → Auto-update mods**) and notifies you if a newer `BBC-Mod-Manager.exe` is out (1-click self-update).
+- **Undo anytime**: Click **Restore** on Step 4 to cleanly remove `bin\xinput1_4.dll` and `bin\bbc_mods.dll`. Your `mods.ini` stays saved.
+- **Controls**: Mouse, keyboard (`↑`/`↓`/`←`/`→`, `Enter`, `Esc`, `Q`/`E` for tabs, `P` to play), or controller (D-pad / stick, `A`/`B`, `LB`/`RB`, `Start`).
+- **Requirements**: Windows 10 or 11 (WebView2 runtime, pre-installed on Windows 11). Needs no administrator rights and modifies nothing outside your LARP folder.
 
 ---
 
-## Building it yourself
+## Building from Source
 
-### Download
-
-Open the **[Releases](../../releases)** page (the newest is at the top). You do not need git:
-
-* **`bbc-mods-*.zip`**: the menus (PC Port Settings + Mod Settings). Everyone needs this one.
-* **Mods**, each in its own zip; download only the ones you want:
-  * **`classic-mode-*.zip`**: Classic Mode ([its own README](mods/classic-mode/README.md)).
-  * **`first-person-*.zip`**: First Person ([its own README](mods/first-person/README.md)).
-
-Install the menus with the steps below, then each mod with the steps in its own README.
-
-What you need:
-
-* your launcher's **source code** (the Rust workspace you build your launcher from);
-* **Rust** (<https://rustup.rs>, default options);
-* **Visual Studio 2022** with the *Desktop development with C++* workload, the **same version** your
-  launcher's release was built with (see the note in Step 4).
-
----
-
-## Install (step by step)
-
-### Step 1: Unpack
-
-Extract the zip so the `bbc-mods` folder sits **next to** your launcher's source folder:
-
-```
-my-stuff\
-  my-launcher\      <- your launcher's source (has Cargo.toml in it)
-  bbc-mods\         <- from the zip (has Cargo.toml, src\, README.md)
-```
-
-### Step 2: Add the crate
-
-Open the `Cargo.toml` of the crate in your launcher that starts the executable (the one with the
-run routine that maps it) and add this line under `[dependencies]` (fix the `../` count so the
-path points at the `bbc-mods` folder):
-
-```toml
-[dependencies]
-bbc-mods = { path = "../bbc-mods" }
-```
-
-### Step 3: Install it before the executable starts
-
-In your launcher's run routine, right after the executable is mapped and its imports are bound,
-and **before** jumping to its entry point:
-
-```rust
-use std::sync::atomic::AtomicUsize;
-
-// 1. Hand over your loader's inline-detour helper.
-fn detour(target: usize, entry: &[u8], rip_rel: &[usize], hook: usize, orig: &AtomicUsize) -> Result<(), String> {
-    unsafe { your_loader::detour(target, entry, rip_rel, hook, orig) }.map_err(|e| e.to_string())
-}
-bbc_mods::host::set_detour(detour);
-
-// 2. (Optional) Hand over your launcher's own settings: this turns on "PC Port Settings".
-bbc_mods::settings::set_provider(bbc_mods::settings::SettingsProvider {
-    tabs: my_settings_as_tabs,   // fn() -> Vec<bbc_mods::settings::SettingsTab>
-    set: my_settings_set,        // fn(tab: usize, row: usize, value_index: usize)
-});
-
-// 3. Install any mods you downloaded (see each mod's README), then the menu entries:
-bbc_mods::pause_entries::install(image_base);
-```
-
-* **PC Port Settings** only appears when you gave a settings provider.
-* **Mod Settings** only appears when at least one mod registered a switch.
-
-### Step 4: Build
-
-Open **x64 Native Tools Command Prompt for VS 2022** from the Start menu, go to your launcher's
-folder and build:
+Requires Rust stable (MSVC toolchain) on Windows:
 
 ```powershell
-cd C:\path\to\my-launcher
-cargo build --release
+# 1. Universal xinput1_4.dll proxy & mod loader -> loader/target/release/xinput1_4.dll
+cargo build --release --manifest-path loader/Cargo.toml
+
+# 2. Standalone mod payload DLL -> payload/target/release/bbc_mods.dll
+cargo build --release --manifest-path payload/Cargo.toml
+
+# 3. BBC Mod Manager -> manager/target/release/bbc-mod-manager.exe
+cargo build --release --manifest-path manager/Cargo.toml
 ```
 
-Your new `.exe` is in `target\release\`. **Back up the `.exe` you play with now**, then copy the
-new one (and any other files your launcher's build produces next to it) over it.
+To package a release zip and update `manager/catalog.json`:
 
-### Step 5: Check it in game
+```powershell
+python tools/make-release.py `
+  --universal `
+  --loader loader/target/release/xinput1_4.dll `
+  --payload payload/target/release/bbc_mods.dll `
+  --manager manager/target/release/bbc-mod-manager.exe `
+  --manager-version 0.2.2 `
+  --version 0.5.2 `
+  --out dist
+```
 
-Start the game the way you always do and press **ESC** (or **Menu** on a controller). Below
-**Settings** you now see **PC Port Settings** (if you gave a settings provider) and **Mod
-Settings** (if you installed a mod with switches). If they are missing, the launcher's log says
-why (search it for `pause entries:`). To undo everything, put your backup `.exe` back.
-
-> **Important:** build with the **same C++ compiler version** your launcher's official release
-> was built with (if your launcher compiles any C++ through `build.rs`). A different compiler
-> version can change how textures are handled and make the picture blocky. On Windows, open the
-> matching *x64 Native Tools Command Prompt for Visual Studio* and run `cargo build --release`
-> from there.
+Automated builds and GitHub Releases are configured in [`.github/workflows/release.yml`](.github/workflows/release.yml) and [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ---
 
-## The settings file (`mods.ini`)
+## The Settings File (`mods.ini`)
 
-Mod Settings saves its switches to `mods.ini` in the folder **above** the launcher's `.exe`
-(set `BBC_MODS_INI` to a full path to keep it somewhere else). You can edit it by hand while the
-game is closed:
+Mod Settings saves its choices to `mods.ini` in your LARP root folder (the folder above `bin\larp.exe`; override with `BBC_MODS_INI`). You can edit it while the game is closed:
 
 ```ini
 ; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.
@@ -182,18 +87,18 @@ classic_mode.free_karma = 1
 first_person.enabled = 1
 ```
 
-## Environment switches
+### Environment Variables
 
 | Variable | Effect |
 | --- | --- |
-| `BBC_PAUSE_ENTRIES=0` | Leaves the pause menu alone (no new entries). |
-| `BBC_MODS_INI=<path>` | Where Mod Settings keeps its choices. |
+| `BBC_PAUSE_ENTRIES=0` | Leaves the pause menu untouched (no new entries). |
+| `BBC_MODS_INI=<path>` | Custom path for `mods.ini`. |
 
 ---
 
-## Writing a mod
+## Writing a Mod
 
-A mod is any code that registers one or more switches; it gets its own tab in **Mod Settings**:
+Any mod that registers switches or choices gets its own tab in **Mod Settings**:
 
 ```rust
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -202,33 +107,37 @@ use bbc_mods::switches::{register, Switch};
 static ON: AtomicBool = AtomicBool::new(false);
 
 pub fn install(base: usize) {
-    // ... check and place your hooks here ...
+    // ... verify bytes and place hooks ...
     register(Switch {
-        group: "My Mod",                 // the tab's name
-        key: "my_mod.on",                // unique; also its mods.ini key
+        group: "My Mod",                 // tab name in Mod Settings
+        key: "my_mod.on",                // unique mods.ini key
         label: "Enabled",
         help: "What this switch does, in one line.",
         get: || ON.load(Ordering::Acquire),
-        set: |on| ON.store(on, Ordering::Release),   // react at once: no restart
+        set: |on| ON.store(on, Ordering::Release),
     });
 }
 ```
 
-`register` applies the saved `mods.ini` value right away, so your mod starts in the state the
-player left it.
+`register` immediately applies the saved `mods.ini` value so the mod starts in the exact state the player left it.
+
+To distribute a standalone plugin DLL that works with the universal loader, compile a `cdylib` exporting:
+
+```rust
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
+    // Runs on the title's main thread right before the title's entry point executes.
+}
+```
+
+and drop the `.dll` into `<LARP folder>\mods\`.
 
 ---
 
-## How it works (short version)
+## How It Works (Short Version)
 
-* Each new entry is a **clone of the stock Settings entry**, made with the executable's own widget
-  clone routine. Before the clone is inserted, every pointer it could share with the original is
-  checked: shared lists are given back empty in the clone (otherwise the pause page would free
-  them twice when it closes), and a clone that would share anything else is thrown away.
-* Which entry was pressed is read from the menu's own focus record at the moment it launches the
-  Settings screen.
-* The Settings screen is then filled with our tabs and rows, built from the executable's own
-  slider and toggle items, and every change goes straight to the provider or mod switch.
+- **`loader/` (`xinput1_4.dll`)**: Forwards all XInput calls to `<System32>\xinput1_4.dll` and swaps only the host `larp.exe` IAT slot for `LoadLibraryExW` to detect the mapped title image, capture its static TLS index before redirection, and arm a one-shot entry trampoline that loads `bin\bbc_mods.dll` (and `mods\*.dll`) right before the title executes its first instruction.
+- **`src/pause_entries.rs` & `src/native_screen.rs`**: Clones the stock Settings pause entry with the title's own widget clone routine (safely clearing shared lists to prevent double-frees), detects focus when launched, and populates native tabs, toggles, and choice sliders directly from registered mods.
 
 ## License
 
