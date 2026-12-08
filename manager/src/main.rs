@@ -32,6 +32,9 @@ const BACKUP_LIST: &str = "backup.json";
 const LOADER_DLL: &str = "xinput1_4.dll";
 const PAYLOAD_DLL: &str = "bbc_mods.dll";
 const BUILT_IN_CATALOG: &str = include_str!("../catalog.json");
+const EMBED_RADIO_EDITOR_CMD: &[u8] = include_bytes!("../../mods/custom-radio/tools/Edit-Radio-Stations.cmd");
+const EMBED_RADIO_GUIDE_TXT: &[u8] = include_bytes!("../../mods/custom-radio/tools/HOW-TO-ADD-MUSIC.txt");
+const EMBED_RADIO_EDITOR_PS1: &[u8] = include_bytes!("../../mods/custom-radio/tools/radio-editor.ps1");
 const INI_HEADER: &str = "; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.\n";
 
 // ---------------------------------------------------------------------------------------------
@@ -83,6 +86,8 @@ struct UniversalPackage {
     loader_sha256: String,
     payload_sha256: String,
     #[serde(default)]
+    plugins: BTreeMap<String, String>,
+    #[serde(default)]
     previous: Vec<Known>,
 }
 
@@ -131,6 +136,8 @@ struct SwitchInfo {
     label: String,
     help: String,
     needs: Option<String>,
+    #[serde(default)]
+    default_on: bool,
 }
 
 /// Latest upstream LARP release discovered from `https://github.com/larpcity/larp/releases`.
@@ -715,7 +722,11 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
         let lh = file_hash(app, &loader);
         let ph = file_hash(app, &payload);
         if let (Some(u), Some(lh), Some(ph)) = (&cat.universal, lh.as_deref(), ph.as_deref()) {
-            if u.loader_sha256.eq_ignore_ascii_case(lh) && u.payload_sha256.eq_ignore_ascii_case(ph) {
+            let plugins_ok = u.plugins.iter().all(|(rel, want)| {
+                let p = layout.dir.join(rel);
+                file_hash(app, &p).is_some_and(|got| got.eq_ignore_ascii_case(want))
+            });
+            if u.loader_sha256.eq_ignore_ascii_case(lh) && u.payload_sha256.eq_ignore_ascii_case(ph) && plugins_ok {
                 return (Some(cat.version.clone()), Some("universal"), true);
             }
             if let Some(prev) = u.previous.iter().find(|k| k.exe_sha256.eq_ignore_ascii_case(ph)) {
@@ -1065,7 +1076,7 @@ fn install_zip(
     let file = fs::File::open(zip_path).map_err(|e| format!("Could not open the package: {e}"))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("The package is not a valid zip: {e}"))?;
 
-    let mut plan: Vec<(usize, PathBuf)> = Vec::new();
+    let mut plan: Vec<(usize, PathBuf, bool)> = Vec::new();
     let mut has_exe = false;
     let mut has_loader_dll = false;
     let mut has_payload_dll = false;
@@ -1078,29 +1089,42 @@ fn install_zip(
         let rel = safe_rel(entry.name()).ok_or("The package holds a file outside its own folder: refused.")?;
         let mut parts = rel.components();
         let first = parts.next().map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase());
-        if first.as_deref() != Some("bin") {
-            continue;
-        }
         let rest: PathBuf = parts.collect();
         if rest.as_os_str().is_empty() {
             continue;
         }
-        let is_single = rest.components().count() == 1;
-        let is_launcher = is_single && rest.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
-        if is_single && rest.file_name().is_some_and(|n| n.eq_ignore_ascii_case(LOADER_DLL)) {
-            has_loader_dll = true;
-        }
-        if is_single && rest.file_name().is_some_and(|n| n.eq_ignore_ascii_case(PAYLOAD_DLL)) {
-            has_payload_dll = true;
-        }
-        let dest = if is_launcher { layout.exe.clone() } else { layout.dir.join(&rest) };
-        let rel_home = dest
-            .strip_prefix(root)
-            .map(Path::to_path_buf)
-            .map_err(|_| "The launcher is outside the picked folder.".to_owned())?;
-        plan.push((i, rel_home));
-        if is_launcher {
-            has_exe = true;
+        match first.as_deref() {
+            Some("bin") => {
+                let is_single = rest.components().count() == 1;
+                let is_launcher = is_single && rest.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+                if is_single && rest.file_name().is_some_and(|n| n.eq_ignore_ascii_case(LOADER_DLL)) {
+                    has_loader_dll = true;
+                }
+                if is_single && rest.file_name().is_some_and(|n| n.eq_ignore_ascii_case(PAYLOAD_DLL)) {
+                    has_payload_dll = true;
+                }
+                let dest = if is_launcher { layout.exe.clone() } else { layout.dir.join(&rest) };
+                let rel_home = dest
+                    .strip_prefix(root)
+                    .map(Path::to_path_buf)
+                    .map_err(|_| "The launcher is outside the picked folder.".to_owned())?;
+                plan.push((i, rel_home, true));
+                if is_launcher {
+                    has_exe = true;
+                }
+            }
+            Some("mods") => {
+                plan.push((i, rel, true));
+            }
+            Some("custom-radios") => {
+                // Never overwrite a player's existing stations.ini, and don't track custom-radios
+                // in backup `added` so Restore never deletes user music or station tools.
+                if rest.to_string_lossy().eq_ignore_ascii_case("stations.ini") && root.join(&rel).is_file() {
+                    continue;
+                }
+                plan.push((i, rel, false));
+            }
+            _ => continue,
         }
     }
 
@@ -1141,12 +1165,12 @@ fn install_zip(
 
     let total = plan.len() as u64;
     let mut applied: Vec<PathBuf> = Vec::new();
-    for (n, (i, rel)) in plan.iter().enumerate() {
+    for (n, (i, rel, track_in_backup)) in plan.iter().enumerate() {
         progress("Installing", n as u64, total);
         let key = rel.to_string_lossy().replace('\\', "/");
         let dest = root.join(rel);
         let known = list.replaced.contains(&key) || list.added.contains(&key);
-        if !known {
+        if *track_in_backup && !known {
             if dest.is_file() {
                 let b = backup.join(rel);
                 if let Some(d) = b.parent() {
@@ -1203,7 +1227,7 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
     let root = layout.home.as_path();
     let backup = root.join(BACKUP_DIR);
     let mut removed_dlls = false;
-    for dll in [layout.loader_dll(), layout.payload_dll()] {
+    for dll in [layout.loader_dll(), layout.payload_dll(), layout.dir.join("mods").join("custom_radio.dll")] {
         if dll.is_file() {
             fs::remove_file(&dll).map_err(|e| format!("Could not remove {}: {e}", dll.display()))?;
             removed_dlls = true;
@@ -1264,6 +1288,7 @@ fn is_preserved_on_larp_update(rel: &Path) -> bool {
             | "bbc-backup"
     ) || s == format!("bin/{LOADER_DLL}")
         || s == format!("bin/{PAYLOAD_DLL}")
+        || s.starts_with("bin/mods/")
 }
 
 /// Strips a single shared top-level wrapper folder (e.g. `Larp/` or `LARP-v1.2.4/`) from a LARP release zip.
@@ -1672,6 +1697,53 @@ async fn play(app: State<'_, App>) -> Result<Status, String> {
     Ok(status(&app))
 }
 
+fn ensure_radio_editor_files(home: &Path) -> Result<PathBuf, String> {
+    let radio_dir = home.join("custom-radios");
+    let tools_dir = radio_dir.join("tools");
+    fs::create_dir_all(&tools_dir).map_err(|e| format!("Could not create custom-radios folder: {e}"))?;
+    let cmd_path = radio_dir.join("Edit-Radio-Stations.cmd");
+    let guide_path = radio_dir.join("HOW-TO-ADD-MUSIC.txt");
+    let ps1_path = tools_dir.join("radio-editor.ps1");
+    for (p, bytes) in [
+        (&cmd_path, EMBED_RADIO_EDITOR_CMD),
+        (&guide_path, EMBED_RADIO_GUIDE_TXT),
+        (&ps1_path, EMBED_RADIO_EDITOR_PS1),
+    ] {
+        if fs::read(p).ok().as_deref() != Some(bytes) {
+            fs::write(p, bytes).map_err(|e| format!("Could not write {}: {e}", p.display()))?;
+        }
+    }
+    Ok(cmd_path)
+}
+
+#[tauri::command]
+async fn open_radio_editor(app: State<'_, App>) -> Result<(), String> {
+    let layout = layout_or_err(&app)?;
+    let cmd_path = ensure_radio_editor_files(&layout.home)?;
+    let radio_dir = layout.home.join("custom-radios");
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new("cmd.exe")
+        .args(["/C", &cmd_path.to_string_lossy()])
+        .current_dir(&radio_dir)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Could not open the Radio Station Editor: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_radio_folder(app: State<'_, App>) -> Result<(), String> {
+    let layout = layout_or_err(&app)?;
+    let _ = ensure_radio_editor_files(&layout.home);
+    let radio_dir = layout.home.join("custom-radios");
+    std::process::Command::new("explorer")
+        .arg(&radio_dir)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 async fn open_folder(app: State<'_, App>) -> Result<(), String> {
     let layout = layout_or_err(&app)?;
@@ -1727,6 +1799,8 @@ fn main() {
             restore,
             play,
             open_folder,
+            open_radio_editor,
+            open_radio_folder,
             open_releases,
             open_larp_releases
         ])
@@ -1741,6 +1815,7 @@ mod tests {
     #[test]
     fn built_in_catalog_parses() {
         let c = built_in_catalog();
+        assert!(c.mods.iter().any(|m| m.id == "custom-radio"));
         assert!(c.mods.iter().any(|m| m.id == "classic-mode"));
         assert!(c.mods.iter().any(|m| m.id == "first-person"));
     }
@@ -1779,6 +1854,12 @@ mod tests {
         z.write_all(b"LOADER").unwrap();
         z.start_file("bin/bbc_mods.dll", o).unwrap();
         z.write_all(payload).unwrap();
+        z.start_file("bin/mods/custom_radio.dll", o).unwrap();
+        z.write_all(b"CUSTOM_RADIO_PLUGIN").unwrap();
+        z.start_file("custom-radios/Edit-Radio-Stations.cmd", o).unwrap();
+        z.write_all(b"@echo off\r\n").unwrap();
+        z.start_file("custom-radios/stations.ini", o).unwrap();
+        z.write_all(b"SHOULD NOT OVERWRITE EXISTING").unwrap();
         z.finish().unwrap();
         zp
     }
@@ -1819,6 +1900,10 @@ mod tests {
         assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"STOCK_123");
         assert_eq!(fs::read(dir.join("bin").join("xinput1_4.dll")).unwrap(), b"LOADER");
         assert_eq!(fs::read(dir.join("bin").join("bbc_mods.dll")).unwrap(), b"PAYLOAD_V1");
+        assert_eq!(fs::read(dir.join("bin").join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
+        assert!(dir.join("custom-radios").join("Edit-Radio-Stations.cmd").is_file());
+        // Existing user stations.ini must NOT be overwritten on install/update!
+        assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
 
         // Update LARP from v1.2.3 -> v1.2.4: larp.exe & BUILD.txt update, ALL mods + user data preserved!
         apply_larp_update_zip(&none, &l, &make_larp_zip(&dir, "larp124.zip", "1.2.4", b"STOCK_124")).unwrap();
@@ -1826,15 +1911,19 @@ mod tests {
         assert!(fs::read_to_string(dir.join("BUILD.txt")).unwrap().contains("v1.2.4"));
         assert_eq!(fs::read(dir.join("bin").join("xinput1_4.dll")).unwrap(), b"LOADER");
         assert_eq!(fs::read(dir.join("bin").join("bbc_mods.dll")).unwrap(), b"PAYLOAD_V1");
+        assert_eq!(fs::read(dir.join("bin").join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
         assert_eq!(fs::read_to_string(dir.join("mods.ini")).unwrap(), "custom_radio.on = 1\n");
         assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
         assert_eq!(fs::read(dir.join("data").join("save.dat")).unwrap(), b"MY_SAVE");
 
-        // Restore cleanly removes mod DLLs without touching stock LARP v1.2.4 exe!
+        // Restore cleanly removes mod DLLs without touching stock LARP v1.2.4 exe or custom-radios!
         restore_backup(&l).unwrap();
         assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"STOCK_124");
         assert!(!dir.join("bin").join("xinput1_4.dll").exists());
         assert!(!dir.join("bin").join("bbc_mods.dll").exists());
+        assert!(!dir.join("bin").join("mods").join("custom_radio.dll").exists());
+        assert!(dir.join("custom-radios").join("Edit-Radio-Stations.cmd").is_file());
+        assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1884,6 +1973,7 @@ mod tests {
             size: 1,
             loader_sha256: "b".into(),
             payload_sha256: "c".into(),
+            plugins: BTreeMap::new(),
             previous: vec![],
         });
         let c = check_launcher(&l, &cat);

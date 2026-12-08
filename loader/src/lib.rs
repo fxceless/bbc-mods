@@ -394,14 +394,27 @@ unsafe extern "system" fn title_entry_trampoline(param: *mut c_void) -> u32 {
 
 fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
     let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut seen_names: Vec<String> = Vec::new();
     if let Some(dir) = self_dir() {
         let primary = dir.join("bbc_mods.dll");
         if primary.is_file() {
             candidates.push(primary);
+            seen_names.push("bbc_mods.dll".into());
         }
     }
+    // Load drop-in plugins from `<larp_root>\mods\*.dll` first (so user overrides win),
+    // then bundled official plugins from `<larp_root>\bin\mods\*.dll`.
+    let mut plugin_dirs: Vec<PathBuf> = Vec::new();
     if let Some(root) = larp_root() {
-        let mods_dir = root.join("mods");
+        plugin_dirs.push(root.join("mods"));
+    }
+    if let Some(dir) = self_dir() {
+        let bin_mods = dir.join("mods");
+        if !plugin_dirs.contains(&bin_mods) {
+            plugin_dirs.push(bin_mods);
+        }
+    }
+    for mods_dir in plugin_dirs {
         if let Ok(rd) = std::fs::read_dir(&mods_dir) {
             let mut extra: Vec<PathBuf> = rd
                 .flatten()
@@ -409,7 +422,16 @@ fn load_and_init_mod_dlls(base: usize, tls_idx: u32) {
                 .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")))
                 .collect();
             extra.sort();
-            candidates.extend(extra);
+            for p in extra {
+                let key = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !key.is_empty() && !seen_names.contains(&key) {
+                    seen_names.push(key);
+                    candidates.push(p);
+                }
+            }
         }
     }
 

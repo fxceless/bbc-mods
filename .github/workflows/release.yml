@@ -49,6 +49,12 @@ jobs:
           cargo test --lib --manifest-path payload/Cargo.toml
           cargo build --release --manifest-path payload/Cargo.toml
 
+      - name: Test & build Custom Radio plugin (custom_radio.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path mods/custom-radio/Cargo.toml
+          cargo build --release --manifest-path mods/custom-radio/Cargo.toml
+
       - name: Test & build BBC Mod Manager
         shell: pwsh
         run: |
@@ -64,6 +70,8 @@ jobs:
             --universal `
             --loader "loader/target/release/xinput1_4.dll" `
             --payload "payload/target/release/bbc_mods.dll" `
+            --plugin "mods/custom-radio/target/release/custom_radio.dll" `
+            --radio-tools "mods/custom-radio/tools" `
             --manager "dist/BBC-Mod-Manager.exe" `
             --manager-version "${{ steps.ver.outputs.manager_version }}" `
             --version "${{ steps.ver.outputs.version }}" `
@@ -78,6 +86,8 @@ jobs:
             --universal `
             --loader "loader/target/release/xinput1_4.dll" `
             --payload "payload/target/release/bbc_mods.dll" `
+            --plugin "mods/custom-radio/target/release/custom_radio.dll" `
+            --radio-tools "mods/custom-radio/tools" `
             --manager "dist/BBC-Mod-Manager.exe" `
             --manager-version "${{ steps.ver.outputs.manager_version }}" `
             --version "${{ steps.ver.outputs.version }}" `
@@ -92,13 +102,19 @@ jobs:
           $ver = "${{ steps.ver.outputs.version }}"
           $zip = "dist/bbc-mods-universal-$ver.zip"
           $notes = @"
-          ## BBC Mods $tag (Universal DLL + Mod Manager v${{ steps.ver.outputs.manager_version }})
+          ## BBC Mods $tag (Universal DLL + Custom Radio & Free Spotify + Mod Manager v${{ steps.ver.outputs.manager_version }})
 
+          - **NEW — Custom Radio & Free Spotify (`custom_radio.dll`)**:
+            - Native GTA 6 Radio Wheel stations with custom 128x128 icons for **Spotify**, **YouTube**, and **Local Music Folders / Web Streams**.
+            - Works with **Free Spotify** (Web Player at `open.spotify.com` or Free Spotify Desktop app), **YouTube playlists & single videos**, and local **MP3/WAV/FLAC/M4A/AAC/OGG** folders.
+            - Live GTA 6 car radio loudness matching + dynamic ducking during phone calls, dialogue, and cutscenes, plus native Radio Wheel song info & controls (`LT/RT` Skip, `R3` Volume, `X` Pause).
+            - Includes the noob-friendly **`Edit-Radio-Stations.cmd`** GUI Station Editor (also launchable with 1 click right inside BBC Mod Manager!).
           - **Universal DLL Loader (`xinput1_4.dll` + `bbc_mods.dll`)**: Works on any unmodified stock LARP release (v1.2.2, v1.2.3, v1.2.4, v1.2.5+, NVIDIA & AMD) without replacing `larp.exe`. Mods stay intact when updating LARP.
           - **BBC Mod Manager v${{ steps.ver.outputs.manager_version }}**:
+            - 1-click **Edit Radio Stations** button directly on the Custom Radio tab.
             - 1-click **Update LARP** directly from `larpcity/larp` while preserving mods, `mods.ini`, `custom-radios\`, saves, and shader cache.
             - Automatic mod updates from `fxceless/bbc-mods` on launch + 1-click Mod Manager self-update.
-          - **Included Mods**: Mod Settings, Classic Mode, and First Person.
+          - **Included Mods**: Mod Settings, Classic Mode, First Person, and Custom Radio & Free Spotify.
           "@
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {

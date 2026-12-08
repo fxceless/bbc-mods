@@ -1,5 +1,5 @@
 {
-  "version": "0.5.2",
+  "version": "0.6.0",
   "base": "LarpCity (Universal)",
   "package": null,
   "previous": [],
@@ -12,6 +12,23 @@
       "always_on": true,
       "description": "A Mod Settings entry in the pause menu (ESC), directly below Settings. Every mod below gets its own tab there, so you can switch mods on and off while you play, with no restart. Whatever you pick here or in game is saved to mods.ini.",
       "switches": []
+    },
+    {
+      "id": "custom-radio",
+      "name": "Custom Radio & Free Spotify",
+      "version": "0.2.0",
+      "tag": "AUDIO",
+      "always_on": false,
+      "description": "Adds native Spotify, YouTube, and Local Music stations straight into GTA 6's Radio Wheel with custom icons, live song info, stock-matched car volume, and automatic ducking during phone calls and cutscenes. Works with Free Spotify (open.spotify.com or Desktop), YouTube playlists/videos, and local MP3/WAV/FLAC/M4A folders. Hold D-pad Left on the Radio Wheel: LT/RT Skip, R3 Volume, X Pause.",
+      "switches": [
+        {
+          "key": "custom_radio.on",
+          "label": "Custom Radio & Free Spotify",
+          "help": "Adds your Spotify, YouTube, and local music stations to the in-game Radio Wheel. Click Edit Radio Stations below to manage your playlists.",
+          "needs": null,
+          "default_on": true
+        }
+      ]
     },
     {
       "id": "classic-mode",

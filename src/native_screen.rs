@@ -1,7 +1,6 @@
 //! The executable's own Settings screen (the one its "Settings" entry opens) filled with the
-//! host's settings or with the mods' switches, for the pause entries ("PC Port Settings" /
-//! "Mod Settings"; `crate::pause_entries` decides which, then lets the executable open its
-//! Settings screen).
+//! mods' switches and choices, for the "Mod Settings" pause entry (`crate::pause_entries` requests
+//! it, then lets the executable open its Settings screen).
 //!
 //! Rows are the executable's own slider (a list of values) and toggle (off/on) items, built with
 //! its own vtable methods; their layouts and the screen-filling sequence were measured from the
@@ -40,12 +39,11 @@ const BINDING_CATEGORIES_KEY: u32 = 0xB565_DA65;
 const ICON_TAB: u32 = 0xC399_A717;
 
 // Our text hashes: `0xBEBE_0000 | slot` (slot = hash & 0x7FF; bit 0x800 flips to make the
-// screen fetch a changed text again). Slots 0x01/0x07 are the sidebar labels (`pause_menu`).
+// screen fetch a changed text again). Slot 0x07 is the sidebar label (`pause_entries`).
 const HASH_PREFIX_MASK: u32 = 0xFFFF_F000;
 const HASH_PREFIX: u32 = 0xBEBE_0000;
 const HASH_GEN_BIT: u32 = 0x0800;
 const HASH_SLOT_MASK: u32 = 0x07FF;
-const HASH_TITLE_PC: u32 = 0xBEBE_0008;
 const HASH_TITLE_MODS: u32 = 0xBEBE_0009;
 const FIRST_DYNAMIC_SLOT: u32 = 0x0010;
 
@@ -53,7 +51,6 @@ const FIRST_DYNAMIC_SLOT: u32 = 0x0010;
 const KIND_ROW: u32 = 7;
 
 pub(crate) const SCREEN_NONE: u32 = 0;
-pub(crate) const SCREEN_PC: u32 = 1;
 pub(crate) const SCREEN_MODS: u32 = 2;
 
 pub(crate) static ORIG_FILL_TABS: AtomicUsize = AtomicUsize::new(0);
@@ -78,7 +75,7 @@ fn now_ms() -> u64 {
     CLOCK.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
 }
 
-/// Asks the next Settings screen to be ours (`SCREEN_PC` / `SCREEN_MODS`).
+/// Asks the next Settings screen to be ours (`SCREEN_MODS`).
 pub(crate) fn request(screen: u32) {
     PENDING_SCREEN.store(screen, Ordering::Release);
     PENDING_MS.store(now_ms().max(1), Ordering::Release);
@@ -90,25 +87,20 @@ fn take_pending() -> u32 {
     if screen != SCREEN_NONE && now_ms().saturating_sub(at) <= 3_000 { screen } else { SCREEN_NONE }
 }
 
-/// Our labels for `the text lookup` (called by `pause_menu`'s hook): every `0xBEBE_0xxx` hash but
-/// the sidebar labels, and the Settings screen's title while ours is shown.
+/// Our labels for `the text lookup` (called by `pause_entries`'s hook): every `0xBEBE_0xxx` hash
+/// but the sidebar label, and the Settings screen's title while ours is shown.
 pub(crate) fn text_for(hash: u32) -> Option<*const c_char> {
     if (hash & HASH_PREFIX_MASK) == HASH_PREFIX {
         return Some(get_text(hash));
     }
-    if hash == HASH_SETTINGS_SCREEN_TITLE {
-        match ACTIVE_SCREEN.load(Ordering::Acquire) {
-            SCREEN_PC => return Some(get_text(HASH_TITLE_PC)),
-            SCREEN_MODS => return Some(get_text(HASH_TITLE_MODS)),
-            _ => {}
-        }
+    if hash == HASH_SETTINGS_SCREEN_TITLE && ACTIVE_SCREEN.load(Ordering::Acquire) == SCREEN_MODS {
+        return Some(get_text(HASH_TITLE_MODS));
     }
     None
 }
 
 fn static_text(hash: u32) -> Option<*const c_char> {
     match hash & !HASH_GEN_BIT {
-        HASH_TITLE_PC => Some(c"PC PORT SETTINGS".as_ptr()),
         HASH_TITLE_MODS => Some(c"MOD SETTINGS".as_ptr()),
         _ => None,
     }
@@ -119,8 +111,6 @@ fn static_text(hash: u32) -> Option<*const c_char> {
 /// Where a row's value lives.
 #[derive(Clone)]
 enum Source {
-    /// The host's settings: tab and row as its provider numbers them.
-    Host { tab: usize, row: usize },
     /// A mod's switch, by its key.
     Mod(&'static str),
     /// A mod's multi-value row, by its key.
@@ -174,50 +164,18 @@ fn build(kind: u32) -> Screen {
         s
     };
     let mut screen = Screen { kind, ..Default::default() };
-    if kind == SCREEN_PC {
-        let provided = crate::settings::provider().map(|p| (p.tabs)()).unwrap_or_default();
-        for (t, tab) in provided.into_iter().enumerate() {
-            let title = slot(&tab.title);
-            let mut sections = Vec::new();
-            for sec in tab.sections {
-                let title_slot = slot(&sec.title);
-                let mut rows = Vec::new();
-                for r in sec.rows {
-                    let shown = if r.switch || r.values.len() <= 1 {
-                        r.label.clone()
-                    } else {
-                        format!("{}: {}", r.label, r.values.get(r.current).cloned().unwrap_or_default())
-                    };
-                    let label_slot = slot(&shown);
-                    let desc_slot = slot(&r.help);
-                    rows.push(screen.rows.len());
-                    screen.rows.push(Row {
-                        source: Source::Host { tab: t, row: r.row },
-                        switch: r.switch && r.values.len() == 2,
-                        on_index: r.on_index.min(1),
-                        values: r.values,
-                        current: r.current,
-                        enabled: r.enabled,
-                        label_slot,
-                        desc_slot,
-                    });
-                }
-                sections.push(ScreenSection { title_slot, rows });
-            }
-            screen.tabs.push(ScreenTab { cat_id: HASH_PREFIX | title, sections });
-        }
-    } else if kind == SCREEN_MODS {
+    if kind == SCREEN_MODS {
         for (group, list, choices) in switches::tabs() {
             let title = slot(group);
             let title_slot = slot(&group.to_uppercase());
             let mut rows = Vec::new();
             for c in choices {
-                let values = (c.values)();
+                let values = c.values();
                 if values.is_empty() {
                     continue;
                 }
-                let current = (c.get)().min(values.len() - 1);
-                // As the host's rows: the value now is shown in the label ("Lucia plays as: Vicki").
+                let current = c.get().min(values.len() - 1);
+                // The value now is shown in the label ("Lucia plays as: Vicki").
                 let label_slot = slot(&format!("{}: {}", c.label, values[current]));
                 let desc_slot = slot(c.help);
                 rows.push(screen.rows.len());
@@ -233,7 +191,7 @@ fn build(kind: u32) -> Screen {
                 });
             }
             for t in list {
-                let on = (t.get)();
+                let on = t.get();
                 let label_slot = slot(t.label);
                 let desc_slot = slot(t.help);
                 rows.push(screen.rows.len());
@@ -261,6 +219,17 @@ fn row_current(ix: usize) -> i32 {
     })
 }
 
+fn row_enabled(ix: usize) -> bool {
+    screen_lock().as_ref().and_then(|s| s.rows.get(ix)).is_some_and(|r| r.enabled)
+}
+
+fn row_max(ix: usize) -> i32 {
+    screen_lock()
+        .as_ref()
+        .and_then(|s| s.rows.get(ix))
+        .map_or(0, |r| r.values.len().saturating_sub(1).min(i32::MAX as usize) as i32)
+}
+
 /// Sets a row from the screen; rebuilds the texts and asks the screen to redraw.
 fn row_set(ix: usize, to: i32) {
     let (source, kind, to) = {
@@ -275,11 +244,6 @@ fn row_set(ix: usize, to: i32) {
         (r.source.clone(), s.kind, to)
     };
     match source {
-        Source::Host { tab, row } => {
-            if let Some(p) = crate::settings::provider() {
-                (p.set)(tab, row, to as usize);
-            }
-        }
         Source::Mod(key) => {
             let _ = switches::set(key, to != 0);
         }
@@ -307,6 +271,7 @@ const RVA_PUSH_BOOL: usize = 0x0239_EEE0;
 const RVA_PUSH_I32: usize = 0x023A_38E0;
 const RVA_TOGGLE_SYNC_BASE: usize = 0x0239_EEC0;
 const RVA_SET_BOOL_FIELD: usize = 0x022D_A9F0;
+const RVA_REFRESH_DESCRIPTION: usize = 0x0239_B480;
 
 // Verified vtable method RVAs for base CSettingUIItem, Slider (`0x061C_ACA0`), and Toggle (`0x061C_5F50`).
 const RVA_SLIDER_GET_IFACE: usize = 0x023A_34A0;
@@ -340,12 +305,15 @@ const WIDGET_SLIDER_INT: u32 = 0xE870_16BD;
 const WIDGET_TOGGLE_BOOL: u32 = 0x21FD_55A2;
 const TOGGLE_BINDING_TAG: u32 = 0x471B_54F1;
 
-// the UI renderer binding field hashes.
-const HASH_IS_ENABLED: u32 = 0x769B_5CD3;
-const HASH_IS_MODIFIED: u32 = 0x654F_7DF1;
-const HASH_SLIDER_VALUE: u32 = 0xF4E5_3011;
-const HASH_SLIDER_VAL_MINUS_MIN: u32 = 0x3DBC_F2F4;
-const HASH_SLIDER_MAX_MINUS_MIN: u32 = 0x3790_F4F2;
+// the UI renderer binding field hashes (verified from CSettingUIItem & Slider parStructure tables).
+const HASH_LABEL: u32 = 0xACEC_22BE; // "Name" (+0x1C)
+const HASH_DESC: u32 = 0x2A6B_6DFE; // "Description" (+0x20)
+const HASH_IS_ENABLED: u32 = 0x769B_5CD3; // "Enabled" (+0x39)
+const HASH_IS_MODIFIED: u32 = 0x654F_7DF1; // (+0x3A)
+const HASH_SLIDER_VALUE: u32 = 0xF4E5_3011; // "Value" (+0x68)
+const HASH_SLIDER_MAX: u32 = 0x2463_6400; // (+0x70)
+const HASH_SLIDER_VAL_MINUS_MIN: u32 = 0x3DBC_F2F4; // (+0x78)
+const HASH_SLIDER_MAX_MINUS_MIN: u32 = 0x3790_F4F2; // (+0x7C)
 
 // Custom GXT hash namespace (`0xBEBE_0000..=0xBEBE_0FFF`).
 // Bit 11 (`0x0800`) is the generation toggle bit: flipping it forces the UI renderer to re-fetch the
@@ -713,12 +681,68 @@ unsafe extern "system" fn slider_init(this: *mut NativeSliderItem) {
     }
 }
 
+unsafe fn sync_text_hashes(
+    base: usize,
+    last_gen: *mut u32,
+    label_hash: *mut u32,
+    desc_hash: *mut u32,
+    binding_path: *mut c_void,
+) -> bool {
+    let cur_gen = UI_GEN.load(Ordering::Acquire);
+    unsafe {
+        if *last_gen == cur_gen {
+            return false;
+        }
+        *last_gen = cur_gen;
+        let new_label = (*label_hash) ^ HASH_GEN_BIT;
+        let new_desc = (*desc_hash) ^ HASH_GEN_BIT;
+        if !binding_path.is_null() {
+            type PushU32 = unsafe extern "system" fn(*mut u32, u32, *mut c_void, u32);
+            let push_u32: PushU32 = std::mem::transmute(base + RVA_PUSH_I32);
+            push_u32(label_hash, new_label, binding_path, HASH_LABEL);
+            push_u32(desc_hash, new_desc, binding_path, HASH_DESC);
+        }
+        // Fallback if the UI binding manager is not active yet.
+        if *label_hash != new_label {
+            *label_hash = new_label;
+        }
+        if *desc_hash != new_desc {
+            *desc_hash = new_desc;
+        }
+    }
+    true
+}
+
+/// Pushes an `i32` binding property; when `force` is true, nudges `*field` first if it already
+/// equals `desired` so `0x140388560` still notifies `g_binding_mgr` (needed because the widget's
+/// reflection setter writes `(*this).value` before `OnApply` without notifying the UI binding).
+unsafe fn push_i32_notifying(
+    push_i32: unsafe extern "system" fn(*mut i32, i32, *mut c_void, u32),
+    field: *mut i32,
+    desired: i32,
+    binding_path: *mut c_void,
+    hash: u32,
+    force: bool,
+) {
+    unsafe {
+        if force && *field == desired {
+            *field = desired.wrapping_sub(1);
+        }
+        push_i32(field, desired, binding_path, hash);
+        if *field != desired {
+            *field = desired;
+        }
+    }
+}
+
 unsafe extern "system" fn slider_vis(this: *mut NativeSliderItem) -> u8 {
     if this.is_null() {
         return 0;
     }
     unsafe {
-        (*this).vis_state = if (*this).env_locked != 0 { 1 } else { 0 };
+        let locked = u8::from(!row_enabled((*this).param as usize));
+        (*this).env_locked = locked;
+        (*this).vis_state = locked;
     }
     1
 }
@@ -738,15 +762,16 @@ unsafe extern "system" fn slider_sync(this: *mut NativeSliderItem, binding_path:
     let push_i32: PushI32 = unsafe { std::mem::transmute(base + RVA_PUSH_I32) };
 
     unsafe {
-        let cur_gen = UI_GEN.load(Ordering::Acquire);
-        if (*this).last_gen != cur_gen {
-            (*this).last_gen = cur_gen;
-            (*this).label_hash ^= HASH_GEN_BIT;
-            (*this).desc_hash ^= HASH_GEN_BIT;
-        }
+        let gen_changed = sync_text_hashes(
+            base,
+            std::ptr::addr_of_mut!((*this).last_gen),
+            std::ptr::addr_of_mut!((*this).label_hash),
+            std::ptr::addr_of_mut!((*this).desc_hash),
+            binding_path,
+        );
 
         let min = (*this).min;
-        let max = (*this).max;
+        let max = row_max((*this).param as usize).max(min);
         let val = row_current((*this).param as usize).clamp(min, max);
         let enabled = u8::from((*this).vis_state != 1);
         let modified = u8::from(val != 0 && (*this).env_locked == 0);
@@ -764,16 +789,26 @@ unsafe extern "system" fn slider_sync(this: *mut NativeSliderItem, binding_path:
             HASH_IS_ENABLED,
         );
         push_i32(
+            std::ptr::addr_of_mut!((*this).max),
+            max,
+            binding_path,
+            HASH_SLIDER_MAX,
+        );
+        push_i32_notifying(
+            push_i32,
             std::ptr::addr_of_mut!((*this).value),
             val,
             binding_path,
             HASH_SLIDER_VALUE,
+            gen_changed,
         );
-        push_i32(
+        push_i32_notifying(
+            push_i32,
             std::ptr::addr_of_mut!((*this).value_minus_min),
             val - min,
             binding_path,
             HASH_SLIDER_VAL_MINUS_MIN,
+            gen_changed,
         );
         push_i32(
             std::ptr::addr_of_mut!((*this).max_minus_min),
@@ -796,8 +831,8 @@ unsafe extern "system" fn slider_on_apply(iface_ptr: *mut c_void) {
         let min = (*this).min;
         let max = (*this).max;
         let val = (*this).value.clamp(min, max);
-        (*this).value = val;
-        (*this).value_minus_min = val - min;
+        // Do not overwrite `value_minus_min` here (matches stock `0x1423a4ad0`): `slider_sync`
+        // pushes both `HASH_SLIDER_VALUE` and `HASH_SLIDER_VAL_MINUS_MIN` through `g_binding_mgr`.
         row_set((*this).param as usize, val);
     }
 }
@@ -842,7 +877,9 @@ unsafe extern "system" fn toggle_vis(this: *mut NativeToggleItem) -> u8 {
         return 0;
     }
     unsafe {
-        (*this).vis_state = if (*this).env_locked != 0 { 1 } else { 0 };
+        let locked = u8::from(!row_enabled((*this).param as usize));
+        (*this).env_locked = locked;
+        (*this).vis_state = locked;
     }
     1
 }
@@ -881,12 +918,13 @@ unsafe extern "system" fn toggle_sync(this: *mut NativeToggleItem, binding_path:
     let push_bool: PushBool = unsafe { std::mem::transmute(base + RVA_PUSH_BOOL) };
 
     unsafe {
-        let cur_gen = UI_GEN.load(Ordering::Acquire);
-        if (*this).last_gen != cur_gen {
-            (*this).last_gen = cur_gen;
-            (*this).label_hash ^= HASH_GEN_BIT;
-            (*this).desc_hash ^= HASH_GEN_BIT;
-        }
+        sync_text_hashes(
+            base,
+            std::ptr::addr_of_mut!((*this).last_gen),
+            std::ptr::addr_of_mut!((*this).label_hash),
+            std::ptr::addr_of_mut!((*this).desc_hash),
+            binding_path,
+        );
 
         let desired_bool = u8::from(row_current((*this).param as usize) != 0);
         set_toggle_bool_notifying(this, desired_bool);
@@ -1199,11 +1237,13 @@ pub(crate) unsafe extern "system" fn hook_fill_rows(page_model: *mut c_void, cat
 
 /// `the screen update`: after a change, the screen fetches its texts and values again.
 pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
+    let mut refresh_desc = false;
     if !this.is_null() && DIRTY.swap(false, Ordering::AcqRel) {
         let page_model = this as usize + 0x1008;
         let current_cat = unsafe { *((page_model + 0x22C) as *const u32) };
         if is_our_category(current_cat) {
-            // `item refresh (0x239b290)` re-pushes the bindings and the description.
+            refresh_desc = true;
+            // `item refresh (0x239b290)` re-runs `vis` and `sync` on every visible item.
             unsafe {
                 *((page_model + 0x230) as *mut u8) = 1;
                 *((this as usize + 0x1B8C) as *mut u8) = 1;
@@ -1213,6 +1253,16 @@ pub(crate) unsafe extern "system" fn hook_screen_update(this: *mut c_void) {
     type Orig = unsafe extern "system" fn(*mut c_void);
     let orig: Orig = unsafe { std::mem::transmute(ORIG_SCREEN_UPDATE.load(Ordering::Acquire)) };
     unsafe { orig(this) };
+    // `page_model->vtable[4]` clears `page_model + 0x230` before `item_refresh` checks it, so
+    // `0x239ac30` skips `refresh_description (0x239b480)` when the row count didn't change.
+    if refresh_desc {
+        let base = IMAGE_BASE.load(Ordering::Acquire);
+        if base != 0 {
+            type RefreshDesc = unsafe extern "system" fn(*mut c_void);
+            let refresh: RefreshDesc = unsafe { std::mem::transmute(base + RVA_REFRESH_DESCRIPTION) };
+            unsafe { refresh(this) };
+        }
+    }
 }
 
 /// `the settings app exit slot`: the Settings app closes; the next one is the title's own.

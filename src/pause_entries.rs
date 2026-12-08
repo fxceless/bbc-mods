@@ -1,9 +1,8 @@
-//! Two entries in the executable's pause menu, directly below its "Settings" entry:
+//! Native **Mod Settings** entry in the executable's pause menu, directly below its "Settings"
+//! entry:
 //!
-//! - **PC Port Settings**: opens the executable's own Settings screen filled with the host's
-//!   settings (see `crate::settings`; added only when the host provides them);
-//! - **Mod Settings**: a separate entry opening the same native screen with the mods' switches,
-//!   a tab per mod (see `crate::switches`; added only when a mod registered a switch).
+//! - **Mod Settings**: opens the executable's own Settings screen filled with the mods' switches
+//!   and choices, a tab per mod (see `crate::switches`; added only when a mod registered one).
 //!
 //! Each entry is a clone of the stock Settings button, made with the executable's own widget
 //! clone routine. Every pointer the clone could share with the stock button is checked first
@@ -66,15 +65,13 @@ const SIDEBAR_STACK_PANEL_ID: u32 = 0x2482_E34C;
 const HASH_SETTINGS_LABEL: u32 = 0x2226_FB22;
 const APP_HASH_SETTINGS_MENU: u32 = 0x7241_7E17;
 
-// Our labels (served by the `the text lookup` hook) and our launch ids (stamped into the clones'
-// own launch data; never a real app's id).
-const HASH_PC_PORT: u32 = 0xBEBE_0001;
+// Our label (served by `the text lookup` hook) and our launch id (stamped into the clone's own
+// launch data; never a real app's id).
 const HASH_MODS: u32 = 0xBEBE_0007;
-const APP_PC_PORT: u32 = 0xBEBE_00A1;
 const APP_MODS: u32 = 0xBEBE_00A2;
 
 /// The entries, top to bottom, directly below Settings: (label, launch id).
-const ENTRIES: [(u32, u32); 2] = [(HASH_PC_PORT, APP_PC_PORT), (HASH_MODS, APP_MODS)];
+const ENTRIES: [(u32, u32); 1] = [(HASH_MODS, APP_MODS)];
 
 /// Frames to keep trying per landing entry while the view is still being built.
 const INJECT_MAX_TRIES: u32 = 240;
@@ -85,22 +82,22 @@ static ORIG_PAGE_HOST_ENTER: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PAGE_HOST_EXIT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_LAUNCH_NODE_EXEC: AtomicUsize = AtomicUsize::new(0);
 
-/// Behaviour objects of each entry's subtree (and of stock Settings, for the log), collected
-/// right after the entry is inserted; only compared, never dereferenced by the press hook.
+/// Behaviour objects of our entry's subtree (and of stock Settings, for the log), collected right
+/// after the entry is inserted; only compared, never dereferenced by the press hook.
 const MAX_BEHS: usize = 48;
-static ENTRY_BEHS: [[AtomicUsize; MAX_BEHS]; 2] = [const { [const { AtomicUsize::new(0) }; MAX_BEHS] }; 2];
+static ENTRY_BEHS: [[AtomicUsize; MAX_BEHS]; 1] = [const { [const { AtomicUsize::new(0) }; MAX_BEHS] }; 1];
 static SETTINGS_BEHS: [AtomicUsize; MAX_BEHS] = [const { AtomicUsize::new(0) }; MAX_BEHS];
-/// The button whose focus flag was last seen set while the landing page was up (0 none, 1 PC
-/// Port Settings, 2 Mod Settings, 3 stock Settings, 4 another button) and when (ms since start).
+/// The button whose focus flag was last seen set while the landing page was up (0 none, 1 Mod
+/// Settings, 2 stock Settings, 3 another button) and when (ms since start).
 static LAST_FOCUS: AtomicU32 = AtomicU32::new(0);
-/// The sidebar's focus group behaviour and the buttons (ours, then stock Settings), saved at
-/// injection, read once when the landing page leaves (before the title tears it down).
+/// The sidebar's focus group behaviour and the buttons (Mod Settings, then stock Settings), saved
+/// at injection, read once when the landing page leaves (before the title tears it down).
 static FOCUS_GROUP: AtomicUsize = AtomicUsize::new(0);
-static BUTTONS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
-/// The registry keys (`[w+0x80]`, `[w+0x84]`) of every widget in each button's subtree (PC Port
-/// Settings, Mod Settings, stock Settings), taken at injection: plain numbers, so the launch-time
-/// comparison never walks widgets that may be gone.
-static KEYS: std::sync::Mutex<[Vec<(u32, u32)>; 3]> = std::sync::Mutex::new([Vec::new(), Vec::new(), Vec::new()]);
+static BUTTONS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+/// The registry keys (`[w+0x80]`, `[w+0x84]`) of every widget in each button's subtree (Mod
+/// Settings, stock Settings), taken at injection: plain numbers, so the launch-time comparison
+/// never walks widgets that may be gone.
+static KEYS: std::sync::Mutex<[Vec<(u32, u32)>; 2]> = std::sync::Mutex::new([Vec::new(), Vec::new()]);
 /// Page-host calls logged (to learn the landing page's lifecycle), a few per run.
 static HOST_LOGS: AtomicU32 = AtomicU32::new(0);
 static LAST_FOCUS_MS: AtomicU64 = AtomicU64::new(0);
@@ -730,12 +727,12 @@ unsafe fn focused_button(base: usize) -> (u32, String) {
     unsafe { path_key(path, count, &mut key) };
     let key = (key[0], key[1]);
     let keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
-    for (k, code) in [(0usize, 1u32), (1, 2), (2, 3)] {
+    for (k, code) in [(0usize, 1u32), (1, 2)] {
         if keys[k].contains(&key) {
             return (code, format!("path [{}] key {:#x}/{:#x}", ids.join(" "), key.0, key.1));
         }
     }
-    (4, format!("path [{}] key {:#x}/{:#x} (ours {:?} / {:?}, settings {:?})", ids.join(" "), key.0, key.1, keys[0], keys[1], keys[2]))
+    (3, format!("path [{}] key {:#x}/{:#x} (mods {:?}, settings {:?})", ids.join(" "), key.0, key.1, keys[0], keys[1]))
 }
 
 fn store_behaviours(slots: &[AtomicUsize; MAX_BEHS], list: &[usize]) {
@@ -794,17 +791,16 @@ unsafe fn inject_entries(base: usize) -> bool {
     unsafe { collect_own_behaviours(stack_panel, &mut panel_behs) };
     let group = panel_behs.iter().copied().find(|&b| unsafe { *(b as *const usize) } == base + VT_SP_FOCUS_GROUP).unwrap_or(0);
     FOCUS_GROUP.store(group, Ordering::Release);
-    BUTTONS[2].store(settings_btn as usize, Ordering::Release);
+    BUTTONS[1].store(settings_btn as usize, Ordering::Release);
     let mut settings_behs = Vec::new();
     unsafe { collect_behaviours(base, settings_btn, 0, &mut settings_behs) };
     store_behaviours(&SETTINGS_BEHS, &settings_behs);
     BUTTONS[0].store(0, Ordering::Release);
-    BUTTONS[1].store(0, Ordering::Release);
     let mut slot = settings_idx + 1;
     let mut added = 0u32;
-    let mut counts = [0usize; 2];
+    let mut counts = [0usize; 1];
     for (k, (hash, app)) in ENTRIES.iter().enumerate() {
-        if (*app == APP_MODS && switches::groups().is_empty()) || (*app == APP_PC_PORT && crate::settings::provider().is_none()) {
+        if *app == APP_MODS && switches::groups().is_empty() {
             continue;
         }
         let button = if !present[k].is_null() {
@@ -842,7 +838,7 @@ unsafe fn inject_entries(base: usize) -> bool {
     }
     let key_counts = {
         let keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
-        (keys[0].len(), keys[1].len(), keys[2].len())
+        (keys[0].len(), keys[1].len())
     };
     {
         let mut classes = Vec::new();
@@ -853,13 +849,12 @@ unsafe fn inject_entries(base: usize) -> bool {
     tracing::info!(
         added,
         settings_idx,
-        focusable = ?(focusables(&ENTRY_BEHS[0]), focusables(&ENTRY_BEHS[1]), focusables(&SETTINGS_BEHS)),
+        focusable = ?(focusables(&ENTRY_BEHS[0]), focusables(&SETTINGS_BEHS)),
         focus_group = format_args!("{group:#x}"),
         keys = ?key_counts,
         settings_behaviours = settings_behs.len(),
-        pc_port_behaviours = counts[0],
-        mod_entry_behaviours = counts[1],
-        "pause_menu: entries ready below Settings"
+        mod_entry_behaviours = counts[0],
+        "pause_menu: Mod Settings entry ready below Settings"
     );
     true
 }
@@ -948,10 +943,8 @@ unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u3
     {
         return t.as_ptr();
     }
-    match hash {
-        HASH_PC_PORT => return c"PC Port Settings".as_ptr(),
-        HASH_MODS => return c"Mod Settings".as_ptr(),
-        _ => {}
+    if hash == HASH_MODS {
+        return c"Mod Settings".as_ptr();
     }
     if let Some(text) = crate::native_screen::text_for(hash) {
         return text;
@@ -1009,7 +1002,7 @@ unsafe extern "system" fn hook_page_exit(host: *mut c_void, a1: usize, a2: usize
             LAST_FOCUS.store(focus, Ordering::Release);
             LAST_FOCUS_MS.store(now_ms().max(1), Ordering::Release);
             tracing::info!(
-                focus = ["none", "PC Port Settings", "Mod Settings", "stock Settings", "another button"][focus as usize],
+                focus = ["none", "Mod Settings", "stock Settings", "another button"][focus as usize],
                 detail = %detail,
                 "pause_menu: landing page leaves"
             );
@@ -1058,16 +1051,15 @@ unsafe extern "system" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2
         let app = unsafe { *((node as usize + 0x20) as *const u32) };
         if app == APP_HASH_SETTINGS_MENU {
             let landing = PAUSE_LANDING_ACTIVE.load(Ordering::Acquire);
-            let (pc, mods, stock) = if landing {
-                (focus_flags(base, &ENTRY_BEHS[0]), focus_flags(base, &ENTRY_BEHS[1]), focus_flags(base, &SETTINGS_BEHS))
+            let (mods, stock) = if landing {
+                (focus_flags(base, &ENTRY_BEHS[0]), focus_flags(base, &SETTINGS_BEHS))
             } else {
-                ((false, false, 0), (false, false, 0), (false, false, 0))
+                ((false, false, 0), (false, false, 0))
             };
             if LAUNCH_TRACES.fetch_add(1, Ordering::AcqRel) < 10 {
                 tracing::info!(
                     landing,
                     node = format_args!("{:#x}", node as usize),
-                    pc_port = ?pc,
                     mod_entry = ?mods,
                     stock_settings = ?stock,
                     "pause_menu: Settings launch (focused, hovered, focus behaviours)"
@@ -1081,22 +1073,18 @@ unsafe extern "system" fn hook_launch_node_exec(node: *mut c_void, a1: usize, a2
             let last = LAST_FOCUS.load(Ordering::Acquire);
             let fresh = now_ms().saturating_sub(LAST_FOCUS_MS.load(Ordering::Acquire)) <= 2_000;
             let decided = match now_focus {
-                1..=3 => now_focus,
+                1..=2 => now_focus,
                 _ if fresh => last,
                 _ => 0,
             };
-            let pick = match decided {
-                1 => Some(false),
-                2 => Some(true),
-                _ => None,
-            };
+            let pick_mods = decided == 1;
             if LAUNCH_TRACES.load(Ordering::Acquire) <= 10 {
-                tracing::info!(now_focus, detail = %detail, last_focus = last, fresh, pick = ?pick, "pause_menu: launch decision");
+                tracing::info!(now_focus, detail = %detail, last_focus = last, fresh, pick_mods, "pause_menu: launch decision");
             }
-            if let Some(mods) = pick {
-                // The title opens its own Settings screen; `native_screen` fills it with ours.
-                tracing::info!("pause_menu: opening the native {} screen", if mods { "Mod Settings" } else { "PC Port Settings" });
-                crate::native_screen::request(if mods { crate::native_screen::SCREEN_MODS } else { crate::native_screen::SCREEN_PC });
+            if pick_mods {
+                // The title opens its own Settings screen; `native_screen` fills it with Mod Settings.
+                tracing::info!("pause_menu: opening the native Mod Settings screen");
+                crate::native_screen::request(crate::native_screen::SCREEN_MODS);
             }
         }
     }

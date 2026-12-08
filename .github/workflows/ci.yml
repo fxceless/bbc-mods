@@ -16,5 +16,7 @@ jobs:
         run: cargo build --manifest-path loader/Cargo.toml
       - name: Test payload
         run: cargo test --lib --manifest-path payload/Cargo.toml
+      - name: Test custom-radio plugin
+        run: cargo test --lib --manifest-path mods/custom-radio/Cargo.toml
       - name: Test manager
         run: cargo test --manifest-path manager/Cargo.toml

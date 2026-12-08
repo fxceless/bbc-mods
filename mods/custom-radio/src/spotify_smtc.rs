@@ -1,0 +1,682 @@
+﻿//! Non-Premium & Zero-Setup Spotify integration (works with BOTH Spotify Free Web Player at
+//! `open.spotify.com` in Chrome/Edge/Brave/Firefox/Opera/Vivaldi AND the Spotify Desktop app):
+//!
+//! Dual-layer architecture so Spotify ALWAYS works even if Windows' `NPSMSvc` (SMTC) service hangs:
+//! 1. **Primary — Windows SMTC (`GlobalSystemMediaTransportControlsSessionManager`) with strict
+//!    non-blocking 1.2s timeout** (never calls infinite `.join()`!). Reads live Track Title, Artist,
+//!    PlaybackStatus, and Timeline progress, and sends Play / Pause / Next / Prev commands.
+//! 2. **Automatic Fallback — Direct WASAPI + Async Win32 (`PostMessageW` / `SendMessageTimeoutW(50ms)`):**
+//!    If Windows SMTC times out or returns no session, finds `spotify.exe` (or the active browser hosting
+//!    Spotify Web Player) directly from WASAPI audio sessions, reads Track Title & Artist safely with a
+//!    hard 50ms `SMTO_ABORTIFHUNG` timeout ONLY on that process's window, and sends Play/Pause/Skip via
+//!    `PostMessageW(WM_APPCOMMAND)` (Spotify Desktop) or state-aware hardware media keys (Web Player)!
+//! 3. **Volume & Live Ducking — WASAPI `IAudioSessionManager2` -> `ISimpleAudioVolume`:**
+//!    Smoothly matches GTA 6 car radio loudness, Pause Menu sliders, car-exit auto-pause, and Lucia
+//!    phone-call / cutscene ducking without touching `NPSMSvc`.
+
+use std::cell::OnceCell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Media::Audio::{
+    AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+    ISimpleAudioVolume, MMDeviceEnumerator, eConsole, eRender,
+};
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG,
+    SendMessageTimeoutW, WM_APPCOMMAND, WM_GETTEXT,
+};
+use windows::core::{BOOL, Interface, PWSTR};
+use windows_future::{AsyncStatus, IAsyncOperation};
+
+use crate::audio::NowPlaying;
+
+static SAVED_ORIG_VOL: Mutex<Option<(String, f32)>> = Mutex::new(None);
+static ACTIVE_TARGET_EXE: Mutex<Option<String>> = Mutex::new(None);
+static WE_MODIFIED_VOL: AtomicBool = AtomicBool::new(false);
+static LAST_LOGGED_BACKEND: Mutex<String> = Mutex::new(String::new());
+static SMTC_PROBE_DONE: AtomicBool = AtomicBool::new(false);
+static SMTC_AVAILABLE: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    static SMTC_MGR: OnceCell<GlobalSystemMediaTransportControlsSessionManager> = const { OnceCell::new() };
+}
+
+const BROWSER_EXES: &[(&str, &str)] = &[
+    ("chrome", "chrome.exe"),
+    ("msedge", "msedge.exe"),
+    ("edge", "msedge.exe"),
+    ("brave", "brave.exe"),
+    ("opera", "opera.exe"),
+    ("vivaldi", "vivaldi.exe"),
+    ("firefox", "firefox.exe"),
+    ("308046b0af4a39cb", "firefox.exe"),
+    ("e7cf176e110c211b", "firefox.exe"),
+    ("zen", "zen.exe"),
+    ("floorp", "floorp.exe"),
+    ("waterfox", "waterfox.exe"),
+    ("librewolf", "librewolf.exe"),
+    ("arc", "arc.exe"),
+];
+
+const APPCOMMAND_MEDIA_NEXTTRACK: isize = 11 << 16;
+const APPCOMMAND_MEDIA_PREVIOUSTRACK: isize = 12 << 16;
+const APPCOMMAND_MEDIA_PLAY_PAUSE: isize = 14 << 16;
+
+const VK_MEDIA_NEXT_TRACK: u8 = 0xB0;
+const VK_MEDIA_PREV_TRACK: u8 = 0xB1;
+const VK_MEDIA_PLAY_PAUSE: u8 = 0xB3;
+const KEYEVENTF_KEYUP: u32 = 0x0002;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
+}
+
+fn ensure_mta() {
+    // SAFETY: safe to call per worker thread.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
+/// Polls a WinRT `IAsyncOperation<T>` with a strict bounded timeout so a wedged Windows `NPSMSvc`
+/// service NEVER hangs our Spotify worker thread!
+fn await_op<T: windows::core::RuntimeType>(op: IAsyncOperation<T>, timeout: Duration) -> Option<T> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match op.Status().ok()? {
+            AsyncStatus::Completed => return op.GetResults().ok(),
+            AsyncStatus::Canceled | AsyncStatus::Error => return None,
+            AsyncStatus::Started => {
+                if Instant::now() >= deadline {
+                    let _ = op.Cancel();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn get_smtc_manager() -> Option<GlobalSystemMediaTransportControlsSessionManager> {
+    ensure_mta();
+    if let Some(mgr) = SMTC_MGR.with(|cell| cell.get().cloned()) {
+        return Some(mgr);
+    }
+    // Probe Windows SMTC (`NPSMSvc`) AT MOST ONCE per game session on a disposable background thread.
+    // If `NPSMSvc` is wedged (even if `RequestAsync()` itself blocks synchronously inside WinRT RPC),
+    // we wait at most 1.0s once and stay permanently on the fast (~15ms) Direct Win32/WASAPI backend!
+    if SMTC_PROBE_DONE.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    let _ = std::thread::Builder::new().name("custom-radio-smtc-probe".into()).spawn(move || {
+        ensure_mta();
+        let ok = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .ok()
+            .and_then(|op| await_op(op, Duration::from_millis(900)))
+            .is_some();
+        let _ = tx.send(ok);
+    });
+    match rx.recv_timeout(Duration::from_millis(1000)) {
+        Ok(true) => {
+            SMTC_AVAILABLE.store(true, Ordering::Release);
+            let op = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?;
+            let mgr = await_op(op, Duration::from_millis(800))?;
+            let _ = SMTC_MGR.with(|cell| cell.set(mgr.clone()));
+            Some(mgr)
+        }
+        _ => {
+            SMTC_AVAILABLE.store(false, Ordering::Release);
+            tracing::warn!(
+                "custom-radio spotify: Windows SMTC (NPSMSvc) timed out; locked onto fast Direct Win32/WASAPI backend for this session"
+            );
+            None
+        }
+    }
+}
+
+fn process_exe_name(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: Win32 process image query with limited read-only rights; handle closed immediately.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(h);
+        if !ok || len == 0 {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+        path.rsplit(['\\', '/']).next().map(str::to_string)
+    }
+}
+
+fn exe_for_app_id(app_id: &str) -> Option<&'static str> {
+    let lower = app_id.to_ascii_lowercase();
+    if lower.contains("spotify") {
+        return Some("spotify.exe");
+    }
+    for &(needle, exe) in BROWSER_EXES {
+        if lower.contains(needle) {
+            return Some(exe);
+        }
+    }
+    None
+}
+
+fn is_known_browser_exe(exe: &str) -> bool {
+    BROWSER_EXES.iter().any(|&(_, b)| b == exe)
+}
+
+fn note_backend(exe: &str, detail: &str) {
+    *ACTIVE_TARGET_EXE.lock().unwrap_or_else(|e| e.into_inner()) = Some(exe.to_string());
+    let label = format!("{detail} ({exe})");
+    let mut prev = LAST_LOGGED_BACKEND.lock().unwrap_or_else(|e| e.into_inner());
+    if *prev != label {
+        *prev = label.clone();
+        tracing::info!("custom-radio spotify: connected via {label}");
+    }
+}
+
+fn find_smtc_session() -> Option<GlobalSystemMediaTransportControlsSession> {
+    let mgr = get_smtc_manager()?;
+    let sessions = mgr.GetSessions().ok()?;
+    let count = sessions.Size().ok()?;
+
+    let mut browser_candidates: Vec<(GlobalSystemMediaTransportControlsSession, String, &'static str)> = Vec::new();
+    for i in 0..count {
+        if let Ok(sess) = sessions.GetAt(i) {
+            let app_id = sess.SourceAppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default();
+            if app_id.to_ascii_lowercase().contains("spotify") {
+                note_backend("spotify.exe", "Spotify Desktop SMTC");
+                return Some(sess);
+            }
+            if let Some(exe) = exe_for_app_id(&app_id) {
+                browser_candidates.push((sess, app_id, exe));
+            }
+        }
+    }
+
+    if let Ok(cur) = mgr.GetCurrentSession() {
+        let cur_id = cur.SourceAppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default();
+        if let Some(exe) = exe_for_app_id(&cur_id) {
+            note_backend(exe, "Spotify Web Player SMTC");
+            return Some(cur);
+        }
+    }
+
+    if let Some((sess, _app_id, exe)) = browser_candidates.into_iter().next() {
+        note_backend(exe, "Spotify Web Player SMTC");
+        return Some(sess);
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Direct Win32 / WASAPI Fallback (100% immune to hung Windows `NPSMSvc` / SMTC!)
+
+struct FoundWindow {
+    hwnd: HWND,
+    exe: String,
+    title: String,
+}
+
+/// Finds a visible window belonging to `spotify.exe` or a browser tab showing Spotify, using a hard
+/// 50ms `SendMessageTimeoutW(..., SMTO_ABORTIFHUNG)` ONLY on Spotify/browser PIDs (never touches other apps!).
+fn find_spotify_or_web_window(preferred_exe: Option<&str>) -> Option<FoundWindow> {
+    struct Ctx<'a> {
+        preferred: Option<&'a str>,
+        desktop: Option<FoundWindow>,
+        web_spotify: Option<FoundWindow>,
+        preferred_any: Option<FoundWindow>,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let Some(exe) = process_exe_name(pid) else {
+                return BOOL(1);
+            };
+            let ctx = &mut *(lparam.0 as *mut Ctx);
+            let is_desktop = exe == "spotify.exe";
+            let is_browser = is_known_browser_exe(&exe);
+            let is_pref = ctx.preferred.is_some_and(|p| p == exe);
+            if !is_desktop && !is_browser && !is_pref {
+                return BOOL(1);
+            }
+
+            let mut buf = [0u16; 256];
+            let mut written: usize = 0;
+            let ok = SendMessageTimeoutW(
+                hwnd,
+                WM_GETTEXT,
+                WPARAM(buf.len()),
+                LPARAM(buf.as_mut_ptr() as isize),
+                SMTO_ABORTIFHUNG,
+                50,
+                Some(&mut written),
+            );
+            if ok.0 == 0 || written == 0 {
+                return BOOL(1);
+            }
+            let len = written.min(buf.len() - 1);
+            let title = String::from_utf16_lossy(&buf[..len]).trim().to_string();
+            if title.is_empty() {
+                return BOOL(1);
+            }
+
+            if is_desktop {
+                ctx.desktop = Some(FoundWindow { hwnd, exe, title });
+                return BOOL(0); // Highest priority found; stop enumerating immediately!
+            }
+            let lower = title.to_ascii_lowercase();
+            if lower.contains("spotify") || title.contains(" \u{2022} ") {
+                if ctx.web_spotify.is_none() {
+                    ctx.web_spotify = Some(FoundWindow { hwnd, exe, title });
+                }
+            } else if is_pref && ctx.preferred_any.is_none() {
+                ctx.preferred_any = Some(FoundWindow { hwnd, exe, title });
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut ctx = Ctx {
+        preferred: preferred_exe,
+        desktop: None,
+        web_spotify: None,
+        preferred_any: None,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    ctx.desktop.or(ctx.web_spotify).or(ctx.preferred_any)
+}
+
+/// Checks WASAPI audio sessions to discover `spotify.exe` or an active browser audio session and
+/// whether it is currently playing audio (`AudioSessionStateActive`).
+fn detect_wasapi_spotify_or_browser() -> Option<(String, bool)> {
+    ensure_mta();
+    unsafe {
+        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let mgr: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).ok()?;
+        let list = mgr.GetSessionEnumerator().ok()?;
+        let count = list.GetCount().ok()?;
+
+        let mut browser_active: Option<String> = None;
+        let mut browser_any: Option<String> = None;
+        let mut spotify_found: Option<bool> = None;
+
+        for i in 0..count {
+            let Ok(ctrl) = list.GetSession(i) else { continue };
+            let Ok(ctrl2): Result<IAudioSessionControl2, _> = ctrl.cast() else { continue };
+            let Ok(pid) = ctrl2.GetProcessId() else { continue };
+            let Some(exe) = process_exe_name(pid) else { continue };
+            let active = ctrl.GetState().ok() == Some(AudioSessionStateActive);
+
+            if exe == "spotify.exe" {
+                spotify_found = Some(spotify_found.unwrap_or(false) || active);
+            } else if is_known_browser_exe(&exe) {
+                if active && browser_active.is_none() {
+                    browser_active = Some(exe.clone());
+                }
+                if browser_any.is_none() {
+                    browser_any = Some(exe);
+                }
+            }
+        }
+
+        if let Some(active) = spotify_found {
+            return Some(("spotify.exe".to_string(), active));
+        }
+        if let Some(exe) = browser_active {
+            return Some((exe, true));
+        }
+        if let Some(exe) = browser_any {
+            return Some((exe, false));
+        }
+        None
+    }
+}
+
+/// Parses a Spotify Desktop or Spotify Web Player window title into `(title, artist, is_playing)`.
+fn parse_window_track_info(exe: &str, raw_title: &str) -> (String, String, bool) {
+    let t = raw_title.trim();
+    if exe == "spotify.exe" {
+        let lower = t.to_ascii_lowercase();
+        if lower == "spotify" || lower == "spotify free" || lower == "spotify premium" {
+            return ("Spotify".into(), "Paused".into(), false);
+        }
+        // Spotify Desktop title format: "Artist - Song Title"
+        if let Some((artist, song)) = t.split_once(" - ") {
+            return (song.trim().to_string(), artist.trim().to_string(), true);
+        }
+        return (t.to_string(), "Spotify Desktop".into(), true);
+    }
+
+    // Browser title format: strip trailing " - Google Chrome" / " - Microsoft Edge" / " - Brave" / etc.
+    let stripped = t
+        .rsplit_once(" - ")
+        .map(|(head, _browser)| head.trim())
+        .unwrap_or(t);
+    // Spotify Web Player playing format: "Song Title • Artist"
+    if let Some((song, artist)) = stripped.split_once(" \u{2022} ") {
+        return (song.trim().to_string(), artist.trim().to_string(), true);
+    }
+    let lower = stripped.to_ascii_lowercase();
+    if lower.contains("spotify") {
+        return ("Spotify".into(), "Spotify Web Player".into(), false);
+    }
+    (stripped.to_string(), "Spotify Web Player".into(), true)
+}
+
+fn tap_media_key(vk: u8) {
+    // SAFETY: Standard Win32 hardware media key synthesis.
+    unsafe {
+        keybd_event(vk, 0, 0, 0);
+        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+fn fallback_send_transport(want_play: Option<bool>, skip_next: Option<bool>) -> bool {
+    let wasapi = detect_wasapi_spotify_or_browser();
+    let pref_exe = wasapi.as_ref().map(|(e, _)| e.as_str());
+    let win = find_spotify_or_web_window(pref_exe);
+
+    if let Some(ref w) = win
+        && w.exe == "spotify.exe"
+    {
+        note_backend("spotify.exe", "Spotify Desktop Direct");
+        // For Spotify Desktop, the window title ("Spotify Free" vs "Artist - Song") reflects
+        // play/pause state immediately, whereas WASAPI's AudioSessionStateActive can lag 1-2s
+        // after pausing. Prefer `title_playing` so Play right after Pause never gets skipped!
+        let (_, _, title_playing) = parse_window_track_info(&w.exe, &w.title);
+        let is_currently_playing = title_playing;
+        let cmd = match (want_play, skip_next) {
+            (Some(should_play), _) => {
+                if should_play == is_currently_playing {
+                    return true;
+                }
+                APPCOMMAND_MEDIA_PLAY_PAUSE
+            }
+            (_, Some(true)) => APPCOMMAND_MEDIA_NEXTTRACK,
+            (_, Some(false)) => APPCOMMAND_MEDIA_PREVIOUSTRACK,
+            _ => return false,
+        };
+        // Asynchronous `PostMessageW` — never blocks!
+        let _ = unsafe { PostMessageW(Some(w.hwnd), WM_APPCOMMAND, WPARAM(0), LPARAM(cmd)) };
+        return true;
+    }
+
+    // Browser / Web Player (or Spotify minimized to tray without visible window):
+    let target_exe = win
+        .as_ref()
+        .map(|w| w.exe.clone())
+        .or_else(|| wasapi.as_ref().map(|(e, _)| e.clone()));
+    if let Some(ref exe) = target_exe {
+        note_backend(exe, if exe == "spotify.exe" { "Spotify Desktop MediaKey" } else { "Spotify Web Player Direct" });
+    }
+    let is_currently_playing = wasapi.as_ref().is_some_and(|(_, active)| *active);
+
+    if let Some(next) = skip_next {
+        tap_media_key(if next { VK_MEDIA_NEXT_TRACK } else { VK_MEDIA_PREV_TRACK });
+        return true;
+    }
+    if let Some(should_play) = want_play {
+        // Only toggle Play/Pause if the audio session isn't already in the desired state!
+        if should_play != is_currently_playing {
+            tap_media_key(VK_MEDIA_PLAY_PAUSE);
+        }
+        return target_exe.is_some();
+    }
+    false
+}
+
+/// Reads current Spotify (Desktop or Web Player) track metadata & playback timeline.
+/// Tries SMTC (bounded 1.2s timeout), then seamlessly falls back to direct WASAPI + 50ms window title!
+pub fn query_now_playing(station_name: &str) -> Option<NowPlaying> {
+    if let Some(sess) = find_smtc_session()
+        && let Some(op) = sess.TryGetMediaPropertiesAsync().ok()
+        && let Some(props) = await_op(op, Duration::from_millis(800))
+    {
+        let title = props.Title().map(|s| s.to_string_lossy()).unwrap_or_default();
+        let artist = props.Artist().map(|s| s.to_string_lossy()).unwrap_or_default();
+        let playing = sess
+            .GetPlaybackInfo()
+            .and_then(|p| p.PlaybackStatus())
+            .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+            .unwrap_or(false);
+        let (pos_ms, dur_ms) = sess
+            .GetTimelineProperties()
+            .map(|tl| {
+                let pos = tl.Position().map(|d| (d.Duration.max(0) / 10_000) as u64).unwrap_or(0);
+                let end = tl.EndTime().map(|d| (d.Duration.max(0) / 10_000) as u64).unwrap_or(0);
+                (pos, end)
+            })
+            .unwrap_or((0, 0));
+
+        let source_fallback = {
+            let exe = ACTIVE_TARGET_EXE.lock().unwrap_or_else(|e| e.into_inner());
+            if exe.as_deref() == Some("spotify.exe") {
+                "Spotify Desktop"
+            } else {
+                "Spotify Web Player"
+            }
+        };
+
+        return Some(NowPlaying {
+            station: station_name.to_string(),
+            title: if title.is_empty() { "Spotify".into() } else { title },
+            artist: if artist.is_empty() { source_fallback.into() } else { artist },
+            pos_ms,
+            dur_ms,
+            playing,
+            skippable: true,
+        });
+    }
+
+    // Direct WASAPI + 50ms-capped window title fallback (works even if Windows SMTC is wedged!).
+    let wasapi = detect_wasapi_spotify_or_browser();
+    let pref_exe = wasapi.as_ref().map(|(e, _)| e.as_str());
+    if let Some(w) = find_spotify_or_web_window(pref_exe) {
+        note_backend(
+            &w.exe,
+            if w.exe == "spotify.exe" { "Spotify Desktop Direct" } else { "Spotify Web Player Direct" },
+        );
+        let (title, artist, title_playing) = parse_window_track_info(&w.exe, &w.title);
+        let playing = if w.exe == "spotify.exe" {
+            title_playing
+        } else {
+            wasapi.as_ref().map(|(_, a)| *a).unwrap_or(title_playing)
+        };
+        return Some(NowPlaying {
+            station: station_name.to_string(),
+            title,
+            artist,
+            pos_ms: 0,
+            dur_ms: 0,
+            playing,
+            skippable: true,
+        });
+    }
+    if let Some((exe, active)) = wasapi {
+        note_backend(&exe, "Spotify Audio Session");
+        return Some(NowPlaying {
+            station: station_name.to_string(),
+            title: "Spotify".into(),
+            artist: if exe == "spotify.exe" { "Spotify Desktop".into() } else { "Spotify Web Player".into() },
+            pos_ms: 0,
+            dur_ms: 0,
+            playing: active,
+            skippable: true,
+        });
+    }
+    None
+}
+
+pub fn play() -> bool {
+    if let Some(sess) = find_smtc_session()
+        && let Some(op) = sess.TryPlayAsync().ok()
+        && let Some(ok) = await_op(op, Duration::from_millis(800))
+    {
+        return ok;
+    }
+    fallback_send_transport(Some(true), None)
+}
+
+pub fn pause() -> bool {
+    if let Some(sess) = find_smtc_session()
+        && let Some(op) = sess.TryPauseAsync().ok()
+        && let Some(ok) = await_op(op, Duration::from_millis(800))
+    {
+        return ok;
+    }
+    fallback_send_transport(Some(false), None)
+}
+
+pub fn next_track() -> bool {
+    if let Some(sess) = find_smtc_session()
+        && let Some(op) = sess.TrySkipNextAsync().ok()
+        && let Some(ok) = await_op(op, Duration::from_millis(800))
+    {
+        return ok;
+    }
+    fallback_send_transport(None, Some(true))
+}
+
+pub fn prev_track() -> bool {
+    if let Some(sess) = find_smtc_session()
+        && let Some(op) = sess.TrySkipPreviousAsync().ok()
+        && let Some(ok) = await_op(op, Duration::from_millis(800))
+    {
+        return ok;
+    }
+    fallback_send_transport(None, Some(false))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// WASAPI Per-Process Volume Control for `Spotify.exe` or Active Spotify Web Player Browser
+
+fn set_exe_session_volume(target_exe: &str, volume: f32, mute: bool, save_orig: bool) -> bool {
+    ensure_mta();
+    let vol = volume.clamp(0.0, 1.0);
+    // SAFETY: Standard WASAPI session enumeration on the default render endpoint.
+    unsafe {
+        let Ok(enumerator): Result<IMMDeviceEnumerator, _> = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            return false;
+        };
+        let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole) else {
+            return false;
+        };
+        let Ok(mgr): Result<IAudioSessionManager2, _> = device.Activate(CLSCTX_ALL, None) else {
+            return false;
+        };
+        let Ok(list) = mgr.GetSessionEnumerator() else {
+            return false;
+        };
+        let Ok(count) = list.GetCount() else {
+            return false;
+        };
+        let mut touched = false;
+        for i in 0..count {
+            let Ok(ctrl) = list.GetSession(i) else { continue };
+            let Ok(ctrl2): Result<IAudioSessionControl2, _> = ctrl.cast() else { continue };
+            let Ok(pid) = ctrl2.GetProcessId() else { continue };
+            if process_exe_name(pid).as_deref() != Some(target_exe) {
+                continue;
+            }
+            if let Ok(sav) = ctrl.cast::<ISimpleAudioVolume>() {
+                if save_orig
+                    && !WE_MODIFIED_VOL.swap(true, Ordering::AcqRel)
+                    && let Ok(cur) = sav.GetMasterVolume()
+                {
+                    *SAVED_ORIG_VOL.lock().unwrap_or_else(|e| e.into_inner()) = Some((target_exe.to_string(), cur));
+                }
+                let _ = sav.SetMasterVolume(vol, std::ptr::null());
+                let _ = sav.SetMute(mute, std::ptr::null());
+                touched = true;
+            }
+        }
+        touched
+    }
+}
+
+/// Sets the Windows audio session volume (0.0..=1.0) and mute state for Spotify (Desktop or Web Player browser).
+pub fn set_spotify_session_volume(volume: f32, mute: bool) -> bool {
+    let target = ACTIVE_TARGET_EXE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .or_else(|| detect_wasapi_spotify_or_browser().map(|(e, _)| e))
+        .unwrap_or_else(|| "spotify.exe".to_string());
+    if set_exe_session_volume(&target, volume, mute, true) {
+        return true;
+    }
+    if target != "spotify.exe" {
+        return set_exe_session_volume("spotify.exe", volume, mute, true);
+    }
+    false
+}
+
+/// Restores Spotify's (or the browser's) volume to whatever it was before our mod touched it.
+pub fn restore_spotify_session_volume() {
+    if !WE_MODIFIED_VOL.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    // IMPORTANT: Drop the `SAVED_ORIG_VOL` MutexGuard BEFORE calling `set_exe_session_volume`
+    // (holding it across an `if let` body would self-deadlock if anything ever re-locked it!).
+    let saved = SAVED_ORIG_VOL.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some((exe, orig)) = saved {
+        let _ = set_exe_session_volume(&exe, orig, false, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_desktop_and_web_player_titles() {
+        let (t, a, p) = parse_window_track_info("spotify.exe", "Sheff G - Designer");
+        assert_eq!((t.as_str(), a.as_str(), p), ("Designer", "Sheff G", true));
+
+        let (t2, a2, p2) = parse_window_track_info("spotify.exe", "Spotify Free");
+        assert_eq!((t2.as_str(), a2.as_str(), p2), ("Spotify", "Paused", false));
+
+        let (t3, a3, p3) = parse_window_track_info("chrome.exe", "witchblades \u{2022} Lil Peep - Google Chrome");
+        assert_eq!((t3.as_str(), a3.as_str(), p3), ("witchblades", "Lil Peep", true));
+    }
+
+    #[test]
+    fn restore_volume_never_deadlocks_on_saved_orig_vol() {
+        // Regression test: previously `if let Some((exe, orig)) = SAVED_ORIG_VOL.lock()...take()`
+        // held the MutexGuard across `set_exe_session_volume()`, which re-locked `SAVED_ORIG_VOL`
+        // whenever `WE_MODIFIED_VOL` had been cleared, permanently deadlocking `custom-radio-spotify`.
+        *SAVED_ORIG_VOL.lock().unwrap_or_else(|e| e.into_inner()) = Some(("nonexistent_test_exe.exe".into(), 0.8));
+        WE_MODIFIED_VOL.store(true, Ordering::Release);
+        restore_spotify_session_volume();
+        assert!(!WE_MODIFIED_VOL.load(Ordering::Acquire));
+        assert!(SAVED_ORIG_VOL.lock().unwrap_or_else(|e| e.into_inner()).is_none());
+    }
+}

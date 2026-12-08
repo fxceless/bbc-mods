@@ -7,6 +7,7 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 | Module | What it does |
 | --- | --- |
 | **Mod Settings** (`src/pause_entries.rs`, `src/native_screen.rs`, `src/switches.rs`) | Adds a native **Mod Settings** entry to the pause menu (ESC), directly below **Settings**. Every installed mod gets its own tab with toggles and choices, controller and keyboard support, instant live changes (no restart), and persistence in `mods.ini`. |
+| **Custom Radio & Free Spotify** (`mods/custom-radio`) | Adds native **Spotify**, **YouTube**, and **Local Music / Web Stream** stations straight into GTA 6's Radio Wheel with custom 128×128 icons, live song & artist display, car-radio loudness calibration, and dynamic ducking during phone calls, dialogue, and cutscenes. Works with **Free Spotify** (`open.spotify.com` or Desktop app), YouTube playlists/videos, and local MP3/WAV/FLAC/M4A/OGG folders. Includes the noob-friendly **`Edit-Radio-Stations.cmd`** GUI Station Editor (also launchable with 1 click inside BBC Mod Manager). |
 | **Classic Mode** (`mods/classic-mode`) | Play it the old-school way. Four independent switches in **Mod Settings**: **Free combat** (guns work everywhere — no-weapon areas, calm zones, and protected targets no longer stop you), **Kill essential characters**, **Kill mission allies**, and **Free karma** (no negative reputation or relationship changes). |
 | **First Person** (`mods/first-person`) | First-person camera on foot and in vehicles as camera view 4 of the game's own camera selector (hold D-pad down + X, or keyboard Z / Down arrow + Space), or press **F4** directly. Stays on while aiming, shooting, and entering/exiting vehicles. |
 
@@ -51,7 +52,10 @@ cargo build --release --manifest-path loader/Cargo.toml
 # 2. Standalone mod payload DLL -> payload/target/release/bbc_mods.dll
 cargo build --release --manifest-path payload/Cargo.toml
 
-# 3. BBC Mod Manager -> manager/target/release/bbc-mod-manager.exe
+# 3. Custom Radio & Free Spotify plugin -> mods/custom-radio/target/release/custom_radio.dll
+cargo build --release --manifest-path mods/custom-radio/Cargo.toml
+
+# 4. BBC Mod Manager -> manager/target/release/bbc-mod-manager.exe
 cargo build --release --manifest-path manager/Cargo.toml
 ```
 
@@ -62,9 +66,11 @@ python tools/make-release.py `
   --universal `
   --loader loader/target/release/xinput1_4.dll `
   --payload payload/target/release/bbc_mods.dll `
+  --plugin mods/custom-radio/target/release/custom_radio.dll `
+  --radio-tools mods/custom-radio/tools `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.2.2 `
-  --version 0.5.2 `
+  --manager-version 0.3.0 `
+  --version 0.6.0 `
   --out dist
 ```
 

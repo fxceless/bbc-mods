@@ -3,6 +3,7 @@
 //! in `mods.ini`, read back at the next start. The file is `BBC_MODS_INI` if set, else
 //! `mods.ini` in the folder above the launcher's executable.
 
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, OnceLock};
 
@@ -22,7 +23,39 @@ pub struct Switch {
     pub set: fn(bool),
 }
 
-static SWITCHES: Mutex<Vec<Switch>> = Mutex::new(Vec::new());
+/// C-ABI callback variant for external plugin DLLs (`mods/*.dll`).
+#[derive(Clone, Copy)]
+pub enum SwitchKind {
+    Rust { get: fn() -> bool, set: fn(bool) },
+    C { get: extern "C" fn() -> bool, set: extern "C" fn(bool) },
+}
+
+#[derive(Clone, Copy)]
+pub struct SwitchEntry {
+    pub group: &'static str,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub kind: SwitchKind,
+}
+
+impl SwitchEntry {
+    pub fn get(self) -> bool {
+        match self.kind {
+            SwitchKind::Rust { get, .. } => get(),
+            SwitchKind::C { get, .. } => get(),
+        }
+    }
+
+    pub fn set(self, v: bool) {
+        match self.kind {
+            SwitchKind::Rust { set, .. } => set(v),
+            SwitchKind::C { set, .. } => set(v),
+        }
+    }
+}
+
+static SWITCHES: Mutex<Vec<SwitchEntry>> = Mutex::new(Vec::new());
 
 /// One multi-value row of a mod (a selector: Left / Right step through `values`). The mod keeps its own value (it is
 /// not written to `mods.ini`); the screen reads `values` and `get` each time it is built, so the list may change.
@@ -43,7 +76,71 @@ pub struct Choice {
     pub set: fn(usize),
 }
 
-static CHOICES: Mutex<Vec<Choice>> = Mutex::new(Vec::new());
+pub type CValuesPush = extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize);
+pub type CValuesFn = extern "C" fn(ctx: *mut c_void, push: CValuesPush);
+
+#[derive(Clone, Copy)]
+pub enum ChoiceKind {
+    Rust {
+        values: fn() -> Vec<String>,
+        get: fn() -> usize,
+        set: fn(usize),
+    },
+    C {
+        values: CValuesFn,
+        get: extern "C" fn() -> usize,
+        set: extern "C" fn(usize),
+    },
+}
+
+#[derive(Clone, Copy)]
+pub struct ChoiceEntry {
+    pub group: &'static str,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub kind: ChoiceKind,
+}
+
+impl ChoiceEntry {
+    pub fn values(self) -> Vec<String> {
+        match self.kind {
+            ChoiceKind::Rust { values, .. } => values(),
+            ChoiceKind::C { values, .. } => {
+                extern "C" fn push_str(ctx: *mut c_void, ptr: *const u8, len: usize) {
+                    if ctx.is_null() || ptr.is_null() {
+                        return;
+                    }
+                    // SAFETY: `ctx` is `&mut Vec<String>` created below; `ptr..ptr+len` is UTF-8 from the plugin.
+                    let out = unsafe { &mut *(ctx as *mut Vec<String>) };
+                    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+                    if let Ok(s) = std::str::from_utf8(bytes) {
+                        out.push(s.to_owned());
+                    }
+                }
+                let mut out: Vec<String> = Vec::new();
+                values((&mut out as *mut Vec<String>).cast(), push_str);
+                out
+            }
+        }
+    }
+
+    pub fn get(self) -> usize {
+        match self.kind {
+            ChoiceKind::Rust { get, .. } => get(),
+            ChoiceKind::C { get, .. } => get(),
+        }
+    }
+
+    pub fn set(self, idx: usize) {
+        match self.kind {
+            ChoiceKind::Rust { set, .. } => set(idx),
+            ChoiceKind::C { set, .. } => set(idx),
+        }
+    }
+}
+
+static CHOICES: Mutex<Vec<ChoiceEntry>> = Mutex::new(Vec::new());
 /// The groups (tabs) in the order their first switch or choice was registered.
 static ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
@@ -56,15 +153,44 @@ fn note_group(group: &'static str) {
 
 /// Registers a mod's multi-value row (call from the mod's install).
 pub fn register_choice(choice: Choice) {
-    note_group(choice.group);
+    register_choice_entry(ChoiceEntry {
+        group: choice.group,
+        key: choice.key,
+        label: choice.label,
+        help: choice.help,
+        kind: ChoiceKind::Rust { values: choice.values, get: choice.get, set: choice.set },
+    });
+}
+
+/// Registers a C-ABI multi-value row from an external plugin DLL.
+pub fn register_c_choice(
+    group: &'static str,
+    key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    values: CValuesFn,
+    get: extern "C" fn() -> usize,
+    set: extern "C" fn(usize),
+) {
+    register_choice_entry(ChoiceEntry {
+        group,
+        key,
+        label,
+        help,
+        kind: ChoiceKind::C { values, get, set },
+    });
+}
+
+fn register_choice_entry(entry: ChoiceEntry) {
+    note_group(entry.group);
     let mut list = CHOICES.lock().unwrap_or_else(|e| e.into_inner());
-    if !list.iter().any(|c| c.key == choice.key) {
-        list.push(choice);
+    if !list.iter().any(|c| c.key == entry.key) {
+        list.push(entry);
     }
 }
 
 /// Every tab: (group, its switches, its choices), groups in registration order.
-pub fn tabs() -> Vec<(&'static str, Vec<Switch>, Vec<Choice>)> {
+pub fn tabs() -> Vec<(&'static str, Vec<SwitchEntry>, Vec<ChoiceEntry>)> {
     let order = ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let switches = switches().clone();
     let choices = CHOICES.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -86,36 +212,64 @@ pub fn set_choice(key: &str, index: usize) -> bool {
     let Some(c) = found else {
         return false;
     };
-    if index >= (c.values)().len() {
+    if index >= c.values().len() {
         return false;
     }
-    if (c.get)() != index {
-        (c.set)(index);
+    if c.get() != index {
+        c.set(index);
         tracing::info!("mod settings: {key} = {index}");
     }
     true
 }
 
-fn switches() -> std::sync::MutexGuard<'static, Vec<Switch>> {
+fn switches() -> std::sync::MutexGuard<'static, Vec<SwitchEntry>> {
     SWITCHES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Registers a mod's switch (call from the mod's install), applying its `mods.ini` value if any.
 pub fn register(switch: Switch) {
-    note_group(switch.group);
-    if let Some(on) = saved_value(switch.key) {
-        (switch.set)(on);
+    register_entry(SwitchEntry {
+        group: switch.group,
+        key: switch.key,
+        label: switch.label,
+        help: switch.help,
+        kind: SwitchKind::Rust { get: switch.get, set: switch.set },
+    });
+}
+
+/// Registers a C-ABI switch from an external plugin DLL, applying its `mods.ini` value if any.
+pub fn register_c_switch(
+    group: &'static str,
+    key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    get: extern "C" fn() -> bool,
+    set: extern "C" fn(bool),
+) {
+    register_entry(SwitchEntry {
+        group,
+        key,
+        label,
+        help,
+        kind: SwitchKind::C { get, set },
+    });
+}
+
+fn register_entry(entry: SwitchEntry) {
+    note_group(entry.group);
+    if let Some(on) = saved_value(entry.key) {
+        entry.set(on);
     }
     let mut list = switches();
-    if !list.iter().any(|s| s.key == switch.key) {
-        list.push(switch);
+    if !list.iter().any(|s| s.key == entry.key) {
+        list.push(entry);
     }
     start_saver();
 }
 
 /// The switches, grouped by mod in registration order: (mod name, its switches).
-pub fn groups() -> Vec<(&'static str, Vec<Switch>)> {
-    let mut out: Vec<(&'static str, Vec<Switch>)> = Vec::new();
+pub fn groups() -> Vec<(&'static str, Vec<SwitchEntry>)> {
+    let mut out: Vec<(&'static str, Vec<SwitchEntry>)> = Vec::new();
     for s in switches().iter() {
         match out.iter_mut().find(|(g, _)| *g == s.group) {
             Some((_, v)) => v.push(*s),
@@ -131,8 +285,8 @@ pub fn set(key: &str, on: bool) -> bool {
     let Some(s) = found else {
         return false;
     };
-    if (s.get)() != on {
-        (s.set)(on);
+    if s.get() != on {
+        s.set(on);
         tracing::info!("mod settings: {key} = {}", if on { "on" } else { "off" });
         wake_saver();
     }
@@ -169,7 +323,7 @@ fn text() -> String {
     for (group, list) in groups() {
         out.push_str(&format!("\n; {group}\n"));
         for s in list {
-            out.push_str(&format!("{} = {}\n", s.key, u8::from((s.get)())));
+            out.push_str(&format!("{} = {}\n", s.key, u8::from(s.get())));
         }
     }
     out

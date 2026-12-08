@@ -35,6 +35,8 @@ def main() -> None:
     ap.add_argument("--universal", action="store_true", help="Pack universal xinput1_4.dll + bbc_mods.dll zip")
     ap.add_argument("--loader", type=pathlib.Path, help="Path to built xinput1_4.dll")
     ap.add_argument("--payload", type=pathlib.Path, help="Path to built bbc_mods.dll")
+    ap.add_argument("--plugin", action="append", type=pathlib.Path, default=[], help="Bundled plugin DLL packed into bin/mods/<name>")
+    ap.add_argument("--radio-tools", type=pathlib.Path, default=None, help="Directory with Edit-Radio-Stations.cmd, HOW-TO-ADD-MUSIC.txt, radio-editor.ps1")
     ap.add_argument("--manager", type=pathlib.Path, help="Optional: path to built bbc-mod-manager.exe for self-update")
     ap.add_argument("--manager-version", default=None, help="Manager version matching Cargo.toml, e.g. 0.2.0")
     ap.add_argument("--exe", type=pathlib.Path, help="Legacy mode: path to built launcher exe")
@@ -56,6 +58,18 @@ def main() -> None:
         with zipfile.ZipFile(zpath, "w") as z:
             write_zip_entry(z, "bin/xinput1_4.dll", a.loader)
             write_zip_entry(z, "bin/bbc_mods.dll", a.payload)
+            for plug in a.plugin:
+                write_zip_entry(z, f"bin/mods/{plug.name}", plug)
+            if a.radio_tools:
+                cmd_f = a.radio_tools / "Edit-Radio-Stations.cmd"
+                txt_f = a.radio_tools / "HOW-TO-ADD-MUSIC.txt"
+                ps1_f = a.radio_tools / "radio-editor.ps1"
+                if cmd_f.is_file():
+                    write_zip_entry(z, "custom-radios/Edit-Radio-Stations.cmd", cmd_f)
+                if txt_f.is_file():
+                    write_zip_entry(z, "custom-radios/HOW-TO-ADD-MUSIC.txt", txt_f)
+                if ps1_f.is_file():
+                    write_zip_entry(z, "custom-radios/tools/radio-editor.ps1", ps1_f)
 
         old_u = cat.get("universal")
         prev = list(old_u.get("previous", [])) if isinstance(old_u, dict) else []
@@ -77,12 +91,14 @@ def main() -> None:
                 "sha256": sha256(mgr_dst),
                 "size": mgr_dst.stat().st_size,
             }
+        plugins_map = {f"mods/{plug.name}": sha256(plug) for plug in a.plugin}
         cat["universal"] = {
             "file": name,
             "sha256": sha256(zpath),
             "size": zpath.stat().st_size,
             "loader_sha256": sha256(a.loader),
             "payload_sha256": sha256(a.payload),
+            "plugins": plugins_map,
             "previous": prev,
         }
         text = json.dumps(cat, indent=2, ensure_ascii=False) + "\n"

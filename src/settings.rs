@@ -1,56 +1,50 @@
-//! The host's own settings, for the "PC Port Settings" screen. A host with an in-game settings
-//! menu of its own hands over its tabs (with each row's text, values and help) and a setter;
-//! the screen shows them as native rows and changes them through that setter. Without a
-//! provider the "PC Port Settings" entry is not added.
+//! Deprecated: the "PC Port Settings" pause-menu screen has been removed.
+//!
+//! Kept temporarily as a no-op stub for source compatibility; register mod options under
+//! **Mod Settings** via [`crate::switches`] instead.
 
-use std::sync::OnceLock;
-
-/// One row: a list of values (a slider) or an off/on switch.
+/// Deprecated: one row for the removed "PC Port Settings" screen.
+#[deprecated(note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead")]
 #[derive(Clone, Debug)]
 pub struct SettingsRow {
-    /// The row's index in its tab, passed back to the setter.
     pub row: usize,
     pub label: String,
-    /// What it does (shown as the row's description).
     pub help: String,
-    /// Its values in order; empty or one value when it cannot be changed.
     pub values: Vec<String>,
-    /// The value it has (an index into `values`).
     pub current: usize,
-    /// An off/on row rather than a list.
     pub switch: bool,
-    /// For a switch: which of `values` means on.
     pub on_index: usize,
-    /// False when it cannot be changed here.
     pub enabled: bool,
 }
 
+/// Deprecated: one section for the removed "PC Port Settings" screen.
+#[deprecated(note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead")]
 #[derive(Clone, Debug)]
 pub struct SettingsSection {
     pub title: String,
+    #[allow(deprecated)]
     pub rows: Vec<SettingsRow>,
 }
 
+/// Deprecated: one tab for the removed "PC Port Settings" screen.
+#[deprecated(note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead")]
 #[derive(Clone, Debug)]
 pub struct SettingsTab {
     pub title: String,
+    #[allow(deprecated)]
     pub sections: Vec<SettingsSection>,
 }
 
-/// The host's settings: read them all, set one (`tab`, `row`, value index).
+/// Deprecated: provider for the removed "PC Port Settings" screen.
+#[deprecated(note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead")]
+#[allow(deprecated)]
 #[derive(Clone, Copy)]
 pub struct SettingsProvider {
     pub tabs: fn() -> Vec<SettingsTab>,
     pub set: fn(tab: usize, row: usize, to: usize),
 }
 
-static PROVIDER: OnceLock<SettingsProvider> = OnceLock::new();
-
-/// Hands over the host's settings (once, before the executable runs).
-pub fn set_provider(provider: SettingsProvider) {
-    let _ = PROVIDER.set(provider);
-}
-
-pub(crate) fn provider() -> Option<SettingsProvider> {
-    PROVIDER.get().copied()
-}
+/// Deprecated no-op: "PC Port Settings" is no longer added to the pause menu.
+#[deprecated(note = "PC Port Settings is deprecated; use Mod Settings via bbc_mods::switches instead")]
+#[allow(deprecated)]
+pub fn set_provider(_provider: SettingsProvider) {}

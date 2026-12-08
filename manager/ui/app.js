@@ -81,7 +81,11 @@ function confirmBox(title, text, yes) {
 
 function modsWithSwitches() { return S ? S.catalog.mods : []; }
 
-function switchOn(key) { return !!(S && S.switches[key]); }
+function switchOn(key, defaultOn) {
+  if (!S) return !!defaultOn;
+  if (Object.prototype.hasOwnProperty.call(S.switches, key)) return !!S.switches[key];
+  return !!defaultOn;
+}
 
 function labelOf(key) {
   for (const m of modsWithSwitches()) for (const s of m.switches) if (s.key === key) return s.label;
@@ -90,7 +94,7 @@ function labelOf(key) {
 
 function modValue(m) {
   if (m.always_on) return S.installed ? { text: "Included", on: true } : { text: "Not installed", on: false };
-  const n = m.switches.filter((s) => switchOn(s.key)).length;
+  const n = m.switches.filter((s) => switchOn(s.key, s.default_on)).length;
   if (n === 0) return { text: "Off", on: false };
   if (n === m.switches.length) return { text: "On", on: true };
   return { text: `${n} of ${m.switches.length} on`, on: true };
@@ -137,6 +141,11 @@ function renderMods() {
     notice.hidden = false;
   } else if (!S.installed) {
     notice.append(el("span", null, "Mod support isn't installed yet, so these switches do nothing in game."), goInstall("Install"));
+    notice.hidden = false;
+  } else if (S.manager_update_available && S.catalog.manager) {
+    const u = el("button", null, `Update Manager to v${S.catalog.manager.version}`);
+    u.onclick = updateManager;
+    notice.append(el("span", null, `BBC Mod Manager v${S.catalog.manager.version} is available.`), u);
     notice.hidden = false;
   } else if (S.running) {
     notice.append(el("span", null, "The game is running. Change mods in the pause menu › Mod Settings, or close the game to change them here."));
@@ -187,7 +196,7 @@ function renderMods() {
     const r = el("div", "row" + (needsOff ? " disabled" : ""));
     r.append(el("span", "name", s.label));
     if (needsOff) r.append(el("span", "needs", "Needs " + labelOf(s.needs)));
-    const on = switchOn(s.key);
+    const on = switchOn(s.key, s.default_on);
     r.append(el("span", "val" + (on ? " on" : ""), on ? "On" : "Off"));
     const toggle = async (want) => {
       if (needsOff || locked) {
@@ -206,6 +215,42 @@ function renderMods() {
     zones[1].push({ el: r, help: s.help, act: () => toggle(), left: () => toggle(false), right: () => toggle(true), disabled: needsOff });
   });
   d.append(box);
+  if (m.id === "custom-radio") {
+    d.append(el("div", "section-title", "Station Editor"));
+    const actions = el("div", "actions-row");
+    const editBtn = el("button", "btn primary", "Edit Radio Stations");
+    editBtn.disabled = !S.root;
+    const openEditor = async () => {
+      if (!S.root) { toast("Pick your launcher folder first (Install tab)."); return; }
+      try {
+        await call("open_radio_editor");
+        toast("Opened Custom Radio Station Editor.", true);
+      } catch { /* toast shown */ }
+    };
+    editBtn.onclick = openEditor;
+    actions.append(editBtn);
+    zones[1].push({
+      el: editBtn,
+      help: "Opens Edit-Radio-Stations.cmd to add YouTube playlists, Local Music folders, and view Free Spotify setup (no text editing needed).",
+      act: openEditor,
+      disabled: !S.root,
+    });
+    const dirBtn = el("button", "btn", "Open custom-radios folder");
+    dirBtn.disabled = !S.root;
+    const openDir = async () => {
+      if (!S.root) { toast("Pick your launcher folder first (Install tab)."); return; }
+      await call("open_radio_folder");
+    };
+    dirBtn.onclick = openDir;
+    actions.append(dirBtn);
+    zones[1].push({
+      el: dirBtn,
+      help: "Opens your custom-radios folder in Explorer to drop MP3/WAV/FLAC songs or edit stations.ini.",
+      act: openDir,
+      disabled: !S.root,
+    });
+    d.append(actions);
+  }
 }
 
 function renderInstall() {

@@ -7,10 +7,11 @@
 
 pub(crate) mod larp_loader;
 
+use std::ffi::{CStr, c_char};
 use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::sync::Once;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 static INIT_ONCE: Once = Once::new();
 
@@ -23,6 +24,120 @@ fn detour_bridge(
 ) -> Result<(), String> {
     // SAFETY: called before the title starts executing.
     unsafe { larp_loader::detour(target, entry, rip_rel, hook, original) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stable C-ABI Plugin SDK exported by `bbc_mods.dll` for drop-in `mods/*.dll` plugins
+
+fn leak_cstr(p: *const c_char) -> Option<&'static str> {
+    if p.is_null() {
+        return None;
+    }
+    let s = unsafe { CStr::from_ptr(p) }.to_str().ok()?;
+    Some(Box::leak(s.to_owned().into_boxed_str()))
+}
+
+/// Returns the BBC Mods C-ABI SDK version (`1`).
+#[unsafe(no_mangle)]
+pub extern "C" fn bbc_sdk_version() -> u32 {
+    1
+}
+
+/// Places a 5-byte trampoline detour via `bbc_mods.dll`'s shared executable trampoline pool.
+/// Returns `0` on success, non-zero on error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_detour(
+    target: usize,
+    entry_ptr: *const u8,
+    entry_len: usize,
+    rip_rel_ptr: *const usize,
+    rip_rel_len: usize,
+    hook: usize,
+    original_out: *mut usize,
+) -> i32 {
+    if target == 0 || entry_ptr.is_null() || entry_len < 5 || hook == 0 || original_out.is_null() {
+        return -1;
+    }
+    let entry = unsafe { std::slice::from_raw_parts(entry_ptr, entry_len) };
+    let rip_rel = if rip_rel_ptr.is_null() || rip_rel_len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(rip_rel_ptr, rip_rel_len) }
+    };
+    let tmp = AtomicUsize::new(0);
+    match unsafe { larp_loader::detour(target, entry, rip_rel, hook, &tmp) } {
+        Ok(()) => {
+            unsafe { original_out.write(tmp.load(Ordering::Acquire)) };
+            0
+        }
+        Err(e) => {
+            tracing::warn!("bbc_sdk_detour({target:#x}) failed: {e}");
+            -2
+        }
+    }
+}
+
+/// Registers or updates a dynamic UTF-8 UI text label served by GTA 6's text lookup hook.
+/// Pass `utf8_ptr = NULL` to clear the label.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_set_dynamic_label(hash: u32, utf8_ptr: *const u8, utf8_len: usize) {
+    if utf8_ptr.is_null() {
+        bbc_mods::pause_entries::set_dynamic_label(hash, None);
+        return;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(utf8_ptr, utf8_len) };
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        bbc_mods::pause_entries::set_dynamic_label(hash, Some(s));
+    }
+}
+
+/// Registers a boolean on/off switch in Pause Menu > Mod Settings (persisted in `mods.ini`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_register_switch(
+    group: *const c_char,
+    key: *const c_char,
+    label: *const c_char,
+    help: *const c_char,
+    get: extern "C" fn() -> bool,
+    set: extern "C" fn(bool),
+) {
+    let (Some(group), Some(key), Some(label), Some(help)) =
+        (leak_cstr(group), leak_cstr(key), leak_cstr(label), leak_cstr(help))
+    else {
+        return;
+    };
+    bbc_mods::switches::register_c_switch(group, key, label, help, get, set);
+}
+
+/// Registers a multi-value selector row in Pause Menu > Mod Settings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_register_choice(
+    group: *const c_char,
+    key: *const c_char,
+    label: *const c_char,
+    help: *const c_char,
+    values: bbc_mods::switches::CValuesFn,
+    get: extern "C" fn() -> usize,
+    set: extern "C" fn(usize),
+) {
+    let (Some(group), Some(key), Some(label), Some(help)) =
+        (leak_cstr(group), leak_cstr(key), leak_cstr(label), leak_cstr(help))
+    else {
+        return;
+    };
+    bbc_mods::switches::register_c_choice(group, key, label, help, values, get, set);
+}
+
+/// Logs an info line from a plugin DLL into `logs/bbc-mods.log`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_sdk_log(utf8_ptr: *const u8, utf8_len: usize) {
+    if utf8_ptr.is_null() || utf8_len == 0 {
+        return;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(utf8_ptr, utf8_len) };
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        tracing::info!("{s}");
+    }
 }
 
 fn init_logging() {
