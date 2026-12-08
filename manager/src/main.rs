@@ -280,7 +280,7 @@ fn normalise_root(picked: &Path) -> Result<PathBuf, String> {
     if find_layout(&p).is_some() {
         Ok(p)
     } else {
-        Err("That does not look like a launcher folder. Pick the folder you play from: LARP's or BBC-CNF's (with a \"bin\" folder holding larp.exe), or another CNF build's (with its launcher .exe and a \"shader-replace\" folder).".into())
+        Err("That does not look like a LARP folder. Pick the folder you play from (with a \"bin\" folder holding larp.exe).".into())
     }
 }
 
@@ -1681,7 +1681,7 @@ async fn open_folder(app: State<'_, App>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn open_cnf() -> Result<(), String> {
+async fn open_larp_releases() -> Result<(), String> {
     std::process::Command::new("explorer")
         .arg(format!("https://github.com/{LARP_OWNER}/{LARP_REPO}/releases"))
         .spawn()
@@ -1728,7 +1728,7 @@ fn main() {
             play,
             open_folder,
             open_releases,
-            open_cnf
+            open_larp_releases
         ])
         .run(tauri::generate_context!())
         .expect("the manager window could not start");

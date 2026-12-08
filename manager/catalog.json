@@ -1,32 +1,16 @@
 {
-  "version": "0.4.0",
-  "base": "BBC-CNF v1.0.0",
-  "package": {
-    "file": "bbc-launcher-0.3.0.zip",
-    "sha256": "22ca0d41160794305a05e8e0ee1e0851dca7653ad8edab7a0fd3dcc0924e7966",
-    "size": 13275285,
-    "exe_sha256": "7a1d20326e6ab038e76c3a01c8d8cda55ea30c314fcb06f3a0e2794537d42c91"
-  },
+  "version": "0.5.2",
+  "base": "LarpCity (Universal)",
+  "package": null,
   "previous": [],
-  "min_launcher": "1.0.0",
-  "max_launcher": "1.0.0",
   "mods": [
-    {
-      "id": "pc-port-settings",
-      "name": "PC Port Settings",
-      "version": "0.2.0",
-      "tag": "MENU",
-      "always_on": true,
-      "description": "A PC Port Settings entry in the pause menu (ESC), right below Settings. It opens your launcher's own settings (graphics, upscaler, frame rate and more) as real in-game rows, with controller and keyboard, and changes take effect at once. (BBC-CNF only: LARP v1.2.x keeps its own F10 menu.)",
-      "switches": []
-    },
     {
       "id": "mod-settings",
       "name": "Mod Settings",
       "version": "0.2.0",
       "tag": "MENU",
       "always_on": true,
-      "description": "A Mod Settings entry in the pause menu. Every mod below gets its own tab there, so you can switch mods on and off while you play, with no restart. Whatever you pick here or in game is saved to mods.ini.",
+      "description": "A Mod Settings entry in the pause menu (ESC), directly below Settings. Every mod below gets its own tab there, so you can switch mods on and off while you play, with no restart. Whatever you pick here or in game is saved to mods.ini.",
       "switches": []
     },
     {
@@ -80,45 +64,5 @@
       ]
     }
   ],
-  "builds": [
-    {
-      "family": "LARP",
-      "launcher": "1.2.2",
-      "package": {
-        "file": "bbc-launcher-larp-v1.2.2.zip",
-        "sha256": "f6301eb2797c519c50e761a680ce9af5f7988ca5f41eca70ee4e5ba45ff8a106",
-        "size": 6552119,
-        "exe_sha256": "14819c63d9042118c21bd44d60fe5ad0e5e1f026a652a2fd5408b647130ec755"
-      },
-      "previous": []
-    },
-    {
-      "family": "LARP",
-      "launcher": "1.2.3",
-      "package": {
-        "file": "bbc-launcher-larp-v1.2.3.zip",
-        "sha256": "283549e12d39fde09b8209c30ac85553cb9df74ac5268455d291e4dd35d9b946",
-        "size": 6606333,
-        "exe_sha256": "998010c81415d6cba179f3629b633a34ed9baf3a0e99253909a3fc358aead8a2"
-      },
-      "previous": [
-        {
-          "version": "0.4.0",
-          "exe_sha256": "08a5ee5b1cf917b3e0672fab4c08b8d02a4c4895fd3d0b5dee7bbb3e0b5b5e0c"
-        },
-        {
-          "version": "0.4.0",
-          "exe_sha256": "b91ec92db87fc340926baf4abc36d390a788a1ed4ae41a229f3eaa462a802245"
-        },
-        {
-          "version": "0.4.0",
-          "exe_sha256": "dc7f8fd943a81fd6518a33e8667743e6da355db9d19a0d5e344334f1f7705ea2"
-        },
-        {
-          "version": "0.4.0",
-          "exe_sha256": "f46ce7a0673052edb609a99bcf95d6ad800a86ae7015be2e3c2c3e38318d6da1"
-        }
-      ]
-    }
-  ]
+  "builds": []
 }

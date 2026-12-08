@@ -253,7 +253,7 @@ function renderInstall() {
   $("btn-zip").hidden = !S.root || blocked;
   $("btn-zip").disabled = !S.root || busy || S.running;
   const found = S.launcher && S.launcher.ok ? S.launcher.message + " " : "";
-  $("btn-getcnf").hidden = !blocked;
+  $("btn-getlarp").hidden = !blocked;
   const baseDesc = !S.root
     ? "Downloads and installs mod support automatically from github.com/fxceless/bbc-mods."
     : blocked
@@ -284,7 +284,7 @@ function blockedHelp() {
 
 const SETTINGS_ROWS = [
   { name: "Start the game with", help: "Which of your start files the Play button uses." },
-  { name: "Launcher folder", help: "The launcher folder you play from (LARP or BBC-CNF). Mod choices are saved in mods.ini there." },
+  { name: "Launcher folder", help: "The LARP folder you play from. Mod choices are saved in mods.ini there." },
   { name: "Updates", help: "Check for newer mod packages and newer upstream LARP releases from github.com/larpcity/larp." },
   { name: "About", help: "What this program does and doesn't do." },
 ];
@@ -360,7 +360,7 @@ function renderSettings() {
       addButton(box, `Update Manager to v${S.catalog.manager.version}`, updateManager, "Downloads and replaces BBC Mod Manager, then restarts.");
     }
     addButton(box, "Mod releases", () => call("open_releases"), "Opens the BBC Mods release page in your browser.");
-    addButton(box, "LARP releases", () => call("open_cnf"), "Opens github.com/larpcity/larp/releases in your browser.");
+    addButton(box, "LARP releases", () => call("open_larp_releases"), "Opens github.com/larpcity/larp/releases in your browser.");
     d.append(box);
   } else {
     d.append(el("div", "desc",
@@ -639,8 +639,8 @@ async function checkUpdates() {
 
 $("btn-pick").onclick = pickFolder;
 $("btn-update-larp").onclick = updateLarp;
-$("btn-getcnf").onclick = () => call("open_cnf");
-$("btn-getcnf2").onclick = () => call("open_cnf");
+$("btn-getlarp").onclick = () => call("open_larp_releases");
+$("btn-getlarp2").onclick = () => call("open_larp_releases");
 $("btn-install").onclick = install;
 $("btn-zip").onclick = installZip;
 $("btn-restore").onclick = restore;
