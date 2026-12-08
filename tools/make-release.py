@@ -1,14 +1,10 @@
-"""Packs a launcher build for the mod manager.
+"""Packs a release for BBC Mod Manager.
 
-    python tools/make-release.py --exe <path to the built launcher exe> --version 0.3.0 --out <folder>
+Universal DLL mode (recommended — works across all LARP versions v1.2.2+ without touching larp.exe):
+    python tools/make-release.py --universal --loader loader/target/release/xinput1_4.dll --payload payload/target/release/bbc_mods.dll --version 0.5.0 --out release
 
-Writes into <folder>:
-  bbc-launcher-<version>.zip   bin/<exe name> + the --runtime files under bin/ (what the manager puts into the
-                               player's launcher folder: shader-replace, D3D12, C++ runtime)
-  catalog.json                 manager/catalog.json with this version, the zip's and the exe's sha256
-
-and copies catalog.json over manager/catalog.json, so the next manager build knows this release even
-offline. Upload both files (and the manager's exe) to the GitHub release.
+Legacy launcher exe mode:
+    python tools/make-release.py --exe <path to built launcher exe> --version 0.4.0 --out <folder>
 """
 
 import argparse
@@ -28,31 +24,86 @@ def sha256(path: pathlib.Path) -> str:
     return h.hexdigest()
 
 
+def write_zip_entry(z: zipfile.ZipFile, arcname: str, src: pathlib.Path) -> None:
+    info = zipfile.ZipInfo(arcname, date_time=(2026, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    z.writestr(info, src.read_bytes(), compresslevel=9)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exe", required=True, type=pathlib.Path)
+    ap.add_argument("--universal", action="store_true", help="Pack universal xinput1_4.dll + bbc_mods.dll zip")
+    ap.add_argument("--loader", type=pathlib.Path, help="Path to built xinput1_4.dll")
+    ap.add_argument("--payload", type=pathlib.Path, help="Path to built bbc_mods.dll")
+    ap.add_argument("--manager", type=pathlib.Path, help="Optional: path to built bbc-mod-manager.exe for self-update")
+    ap.add_argument("--manager-version", default=None, help="Manager version matching Cargo.toml, e.g. 0.2.0")
+    ap.add_argument("--exe", type=pathlib.Path, help="Legacy mode: path to built launcher exe")
     ap.add_argument("--version", required=True)
-    ap.add_argument("--base", default=None, help="launcher version the build is made from, e.g. v1.1.12")
+    ap.add_argument("--base", default=None, help="Legacy mode: launcher version, e.g. v1.2.4")
     ap.add_argument("--out", required=True, type=pathlib.Path)
-    ap.add_argument("--runtime", type=pathlib.Path, default=None, help="folder whose files go into bin/ beside the exe")
+    ap.add_argument("--runtime", type=pathlib.Path, default=None, help="Legacy mode: extra runtime files under bin/")
     a = ap.parse_args()
 
     a.out.mkdir(parents=True, exist_ok=True)
+    cat_path = HERE / "manager" / "catalog.json"
+    cat = json.loads(cat_path.read_text(encoding="utf-8"))
+
+    if a.universal:
+        if not a.loader or not a.payload:
+            raise SystemExit("--universal requires --loader and --payload")
+        name = f"bbc-mods-universal-{a.version}.zip"
+        zpath = a.out / name
+        with zipfile.ZipFile(zpath, "w") as z:
+            write_zip_entry(z, "bin/xinput1_4.dll", a.loader)
+            write_zip_entry(z, "bin/bbc_mods.dll", a.payload)
+
+        old_u = cat.get("universal")
+        prev = list(old_u.get("previous", [])) if isinstance(old_u, dict) else []
+        if isinstance(old_u, dict) and old_u.get("payload_sha256"):
+            old_hash = old_u["payload_sha256"]
+            new_hash = sha256(a.payload)
+            if old_hash != new_hash:
+                prev = [p for p in prev if p.get("exe_sha256") != old_hash]
+                prev.insert(0, {"version": cat.get("version", "0.0.0"), "exe_sha256": old_hash})
+
+        cat["version"] = a.version
+        if a.manager and a.manager_version:
+            mgr_dst = a.out / a.manager.name
+            if mgr_dst.resolve() != a.manager.resolve():
+                mgr_dst.write_bytes(a.manager.read_bytes())
+            cat["manager"] = {
+                "version": a.manager_version,
+                "file": a.manager.name,
+                "sha256": sha256(mgr_dst),
+                "size": mgr_dst.stat().st_size,
+            }
+        cat["universal"] = {
+            "file": name,
+            "sha256": sha256(zpath),
+            "size": zpath.stat().st_size,
+            "loader_sha256": sha256(a.loader),
+            "payload_sha256": sha256(a.payload),
+            "previous": prev,
+        }
+        text = json.dumps(cat, indent=2, ensure_ascii=False) + "\n"
+        (a.out / "catalog.json").write_text(text, encoding="utf-8")
+        cat_path.write_text(text, encoding="utf-8")
+        print(f"{zpath}  {cat['universal']['size']} bytes  sha256 {cat['universal']['sha256']}")
+        print(f"loader  sha256 {cat['universal']['loader_sha256']}")
+        print(f"payload sha256 {cat['universal']['payload_sha256']}")
+        return
+
+    if not a.exe:
+        raise SystemExit("Provide either --universal (--loader + --payload) or --exe")
     name = f"bbc-launcher-{a.version}.zip"
     zpath = a.out / name
-    info = zipfile.ZipInfo(f"bin/{a.exe.name}", date_time=(2026, 1, 1, 0, 0, 0))
-    info.compress_type = zipfile.ZIP_DEFLATED
     with zipfile.ZipFile(zpath, "w") as z:
-        z.writestr(info, a.exe.read_bytes(), compresslevel=9)
+        write_zip_entry(z, f"bin/{a.exe.name}", a.exe)
         if a.runtime:
             for f in sorted(a.runtime.rglob("*")):
                 if f.is_file():
-                    ri = zipfile.ZipInfo("bin/" + f.relative_to(a.runtime).as_posix(), date_time=(2026, 1, 1, 0, 0, 0))
-                    ri.compress_type = zipfile.ZIP_DEFLATED
-                    z.writestr(ri, f.read_bytes(), compresslevel=9)
+                    write_zip_entry(z, "bin/" + f.relative_to(a.runtime).as_posix(), f)
 
-    cat_path = HERE / "manager" / "catalog.json"
-    cat = json.loads(cat_path.read_text(encoding="utf-8"))
     old = cat.get("package")
     if old and cat.get("version") != a.version:
         prev = [p for p in cat.get("previous", []) if p["exe_sha256"] != old["exe_sha256"]]

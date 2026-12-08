@@ -868,6 +868,64 @@ unsafe fn inject_entries(base: usize) -> bool {
 /// a while (e.g. a prompt). Set with [`set_label`]; read without waiting by the lookup hook.
 static LABELS: std::sync::Mutex<Vec<(u32, &'static std::ffi::CStr)>> = std::sync::Mutex::new(Vec::new());
 
+/// Dynamic UTF-8 texts (e.g. live radio station / song / artist names), stored in a fixed static ring buffer so
+/// pointers handed to the game's UI stay valid across many updates with zero heap leaks or use-after-free.
+const DYN_RING_SLOTS: usize = 64;
+const DYN_BUF_LEN: usize = 256;
+
+struct DynRing {
+    ring: Box<[[u8; DYN_BUF_LEN]; DYN_RING_SLOTS]>,
+    next: usize,
+    entries: Vec<(u32, *const c_char)>,
+}
+
+// SAFETY: pointers in `entries` always point into the leaked/heap-pinned `ring` buffer which lives for `'static`.
+unsafe impl Send for DynRing {}
+
+static DYN_LABELS: std::sync::OnceLock<std::sync::Mutex<DynRing>> = std::sync::OnceLock::new();
+
+fn dyn_labels() -> &'static std::sync::Mutex<DynRing> {
+    DYN_LABELS.get_or_init(|| {
+        std::sync::Mutex::new(DynRing {
+            ring: Box::new([[0u8; DYN_BUF_LEN]; DYN_RING_SLOTS]),
+            next: 0,
+            entries: Vec::new(),
+        })
+    })
+}
+
+/// Serves a dynamic runtime UTF-8 string for `hash` (`None` removes the override). Truncates safely at UTF-8 char
+/// boundaries to fit the 255-byte slot and strips interior NUL bytes.
+pub fn set_dynamic_label(hash: u32, text: Option<&str>) {
+    let mut d = dyn_labels().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = text {
+        let cleaned: String = s.chars().filter(|&c| c != '\0').collect();
+        let mut end = cleaned.len().min(DYN_BUF_LEN - 1);
+        while end > 0 && !cleaned.is_char_boundary(end) {
+            end -= 1;
+        }
+        let bytes = &cleaned.as_bytes()[..end];
+        // If this hash already points to identical bytes, avoid consuming a ring slot.
+        if let Some(&(_, ptr)) = d.entries.iter().find(|(h, _)| *h == hash) {
+            // SAFETY: `ptr` points into our NUL-terminated `ring` slot.
+            let cur = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_bytes();
+            if cur == bytes {
+                return;
+            }
+        }
+        let slot = d.next;
+        d.next = (d.next + 1) % DYN_RING_SLOTS;
+        let buf = &mut d.ring[slot];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        buf[bytes.len()] = 0;
+        let ptr = buf.as_ptr() as *const c_char;
+        d.entries.retain(|(h, _)| *h != hash);
+        d.entries.push((hash, ptr));
+    } else {
+        d.entries.retain(|(h, _)| *h != hash);
+    }
+}
+
 /// Serves `text` for the game text key `hash` (None stops serving it, the game's own text returns).
 /// Needs the pause entries installed (they place the text-lookup hook).
 pub fn set_label(hash: u32, text: Option<&'static std::ffi::CStr>) {
@@ -879,6 +937,12 @@ pub fn set_label(hash: u32, text: Option<&'static std::ffi::CStr>) {
 }
 
 unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u32) -> *const c_char {
+    if let Some(m) = DYN_LABELS.get()
+        && let Ok(d) = m.try_lock()
+        && let Some(&(_, ptr)) = d.entries.iter().find(|(h, _)| *h == hash)
+    {
+        return ptr;
+    }
     if let Ok(l) = LABELS.try_lock()
         && let Some((_, t)) = l.iter().find(|(h, _)| *h == hash)
     {

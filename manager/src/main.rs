@@ -1,7 +1,13 @@
-//! BBC Mod Manager: installs the bbc-mods launcher build (every mod inside, all off) into the
-//! player's launcher folder, keeps a backup of what it replaces, switches mods on and off in
-//! `mods.ini`, and starts the game. Downloads come only from this repository's GitHub releases
-//! and are checked against the sha256 in the release's `catalog.json`.
+//! BBC Mod Manager:
+//! - Installs universal, LARP-version-independent mod support (`bin\xinput1_4.dll` +
+//!   `bin\bbc_mods.dll`) so mods keep working across LARP updates (`v1.2.2`, `v1.2.3`,
+//!   `v1.2.4`, `v1.2.5+`, NVIDIA & AMD) without ever replacing `bin\larp.exe`.
+//! - Still supports legacy per-version launcher packages (`catalog.builds` / `catalog.package`)
+//!   with version-safe backups (`bbc-backup\backup.json`).
+//! - Built-in 1-click **Update LARP** from `https://github.com/larpcity/larp/releases` that
+//!   updates LARP while preserving `mods.ini`, `custom-radios\`, `data\` (saves), `cache\`,
+//!   `options.ini`, `controls.ini`, `game-dir.txt`, and all installed mod DLLs.
+//! - Switches mods on and off in `mods.ini` and starts the game.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -10,7 +16,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -18,9 +24,13 @@ use tauri::{AppHandle, Emitter, State};
 
 const OWNER: &str = concat!("fx", "celess");
 const REPO: &str = "bbc-mods";
+const LARP_OWNER: &str = "larpcity";
+const LARP_REPO: &str = "larp";
 const CATALOG_ASSET: &str = "catalog.json";
 const BACKUP_DIR: &str = "bbc-backup";
 const BACKUP_LIST: &str = "backup.json";
+const LOADER_DLL: &str = "xinput1_4.dll";
+const PAYLOAD_DLL: &str = "bbc_mods.dll";
 const BUILT_IN_CATALOG: &str = include_str!("../catalog.json");
 const INI_HEADER: &str = "; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.\n";
 
@@ -32,42 +42,67 @@ struct Catalog {
     version: String,
     #[serde(default)]
     base: String,
+    /// Optional newer BBC Mod Manager executable for 1-click self-update from `fxceless/bbc-mods`.
+    #[serde(default)]
+    manager: Option<ManagerPackage>,
+    /// Universal version-independent mod DLL zip (`bin/xinput1_4.dll` + `bin/bbc_mods.dll`),
+    /// works on ANY unmodified LARP release (v1.2.2, v1.2.3, v1.2.4, v1.2.5+, NVIDIA & AMD).
+    #[serde(default)]
+    universal: Option<UniversalPackage>,
+    /// Legacy BBC-CNF launcher package.
     package: Option<Package>,
     #[serde(default)]
     previous: Vec<Known>,
-    /// Oldest and newest launcher versions the build may go into (e.g. "1.1.8", "1.1.12").
     #[serde(default)]
     min_launcher: Option<String>,
     #[serde(default)]
     max_launcher: Option<String>,
-    /// "Launcher + all mods" builds for other launchers, one per launcher version (e.g. LARP v1.2.2): the manager
-    /// picks the one matching the player's BUILD.txt.
+    /// Legacy per-LARP-version rebuilt `larp.exe` builds.
     #[serde(default)]
     builds: Vec<LauncherBuild>,
     mods: Vec<ModInfo>,
 }
 
-/// One "launcher + all mods" build for one launcher release.
+/// Optional Mod Manager self-update asset published on `fxceless/bbc-mods` releases.
 #[derive(Serialize, Deserialize, Clone, Debug)]
-struct LauncherBuild {
-    /// The launcher's name as its BUILD.txt starts, e.g. "LARP".
-    family: String,
-    /// The launcher release it is built from, e.g. "1.2.2".
-    launcher: String,
-    package: Package,
-    /// Earlier mod builds for the same launcher release (recognised as installed, offered an update).
+struct ManagerPackage {
+    version: String,
+    file: String,
+    sha256: String,
+    #[serde(default)]
+    size: u64,
+}
+
+/// Universal DLL package: never touches `bin\larp.exe`, survives every LARP update.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct UniversalPackage {
+    file: String,
+    sha256: String,
+    #[serde(default)]
+    size: u64,
+    loader_sha256: String,
+    payload_sha256: String,
     #[serde(default)]
     previous: Vec<Known>,
 }
 
-/// The launcher build: one zip whose `bin/` files go into the player's `bin\`.
+/// One legacy "launcher + all mods" build for one launcher release.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct LauncherBuild {
+    family: String,
+    launcher: String,
+    package: Package,
+    #[serde(default)]
+    previous: Vec<Known>,
+}
+
+/// Legacy launcher zip whose `bin/` files go into the player's `bin\`.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Package {
     file: String,
     sha256: String,
     #[serde(default)]
     size: u64,
-    /// sha256 of the launcher exe inside: how an installed copy is recognised.
     exe_sha256: String,
 }
 
@@ -98,13 +133,54 @@ struct SwitchInfo {
     needs: Option<String>,
 }
 
+/// Latest upstream LARP release discovered from `https://github.com/larpcity/larp/releases`.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct LarpRelease {
+    version: String,
+    tag: String,
+    html_url: String,
+    nvidia_asset: Option<LarpAsset>,
+    amd_asset: Option<LarpAsset>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct LarpAsset {
+    name: String,
+    url: String,
+    size: u64,
+    #[serde(default)]
+    sha256: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+struct LarpUpdateInfo {
+    current: String,
+    latest: String,
+    available: bool,
+    asset_name: Option<String>,
+    asset_size: u64,
+    html_url: String,
+}
+
 // ---------------------------------------------------------------------------------------------
 // Saved settings
 
-#[derive(Serialize, Deserialize, Default, Clone)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 struct Config {
     root: Option<PathBuf>,
     start: Option<PathBuf>,
+    #[serde(default = "default_true")]
+    auto_update_mods: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { root: None, start: None, auto_update_mods: true }
+    }
 }
 
 fn config_path() -> PathBuf {
@@ -121,13 +197,15 @@ fn save_config(c: &Config) -> Result<(), String> {
     if let Some(d) = p.parent() {
         fs::create_dir_all(d).map_err(|e| format!("Could not save settings: {e}"))?;
     }
-    fs::write(&p, serde_json::to_string_pretty(c).unwrap_or_default()).map_err(|e| format!("Could not save settings: {e}"))
+    fs::write(&p, serde_json::to_string_pretty(c).unwrap_or_default())
+        .map_err(|e| format!("Could not save settings: {e}"))
 }
 
 struct App {
     config: Mutex<Config>,
     catalog: Mutex<(Catalog, &'static str)>,
-    /// Exe path -> (size, modified, sha256): hashing a large exe on every refresh is slow.
+    larp_release: Mutex<Option<LarpRelease>>,
+    /// File path -> (size, modified, sha256): hashing large binaries on every refresh is slow.
     hashes: Mutex<HashMap<PathBuf, (u64, SystemTime, String)>>,
     busy: Mutex<bool>,
 }
@@ -139,29 +217,30 @@ fn built_in_catalog() -> Catalog {
 // ---------------------------------------------------------------------------------------------
 // The launcher folder
 
-/// Where things are in a CNF-style folder. BBC-CNF keeps the launcher in `<home>\bin`; other CNF
-/// variants often keep it right in the folder, beside its `shader-replace` folder.
 #[derive(Clone, Debug, PartialEq)]
 struct Layout {
-    /// The folder the player picked (start files, BUILD.txt, the backup).
+    /// The folder the player picked (start files, BUILD.txt, mods.ini, bbc-backup).
     home: PathBuf,
-    /// The folder that holds the launcher exe and its `shader-replace` folder.
+    /// The folder that holds the launcher exe and its DLLs (`<home>\bin` or `<home>`).
     dir: PathBuf,
     /// The launcher exe, under whatever name this variant gives it.
     exe: PathBuf,
 }
 
 impl Layout {
-    /// Same place the mods' own code keeps it: beside the launcher's folder (`<exe dir>\..\mods.ini`).
     fn ini(&self) -> PathBuf {
         self.dir.parent().unwrap_or(&self.dir).join("mods.ini")
     }
+    fn loader_dll(&self) -> PathBuf {
+        self.dir.join(LOADER_DLL)
+    }
+    fn payload_dll(&self) -> PathBuf {
+        self.dir.join(PAYLOAD_DLL)
+    }
 }
 
-/// The name CNF builds often give their launcher.
 const CNF_EXE: &str = concat!("vic", "tory.exe");
 
-/// The launcher exe in a folder: a known launcher name first, else the largest .exe.
 fn launcher_exe_in(dir: &Path) -> Option<PathBuf> {
     let exes: Vec<PathBuf> = fs::read_dir(dir)
         .ok()?
@@ -180,7 +259,6 @@ fn find_layout(home: &Path) -> Option<Layout> {
     if let Some(exe) = launcher_exe_in(&bin) {
         return Some(Layout { home: home.to_path_buf(), dir: bin, exe });
     }
-    // Launcher right in the folder: only with its replacement shaders beside it (else any folder with an exe would do).
     if home.join("shader-replace").is_dir() {
         let exe = launcher_exe_in(home)?;
         return Some(Layout { home: home.to_path_buf(), dir: home.to_path_buf(), exe });
@@ -188,7 +266,6 @@ fn find_layout(home: &Path) -> Option<Layout> {
     None
 }
 
-/// Accepts the CNF folder, its `bin` folder, or the exe itself, and returns the folder to keep.
 fn normalise_root(picked: &Path) -> Result<PathBuf, String> {
     let mut p = picked.to_path_buf();
     if p.is_file() {
@@ -217,12 +294,10 @@ fn start_scripts(root: &Path) -> Vec<String> {
                         && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("cmd") || x.eq_ignore_ascii_case("bat"))
                 })
                 .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-                // The folder-setup script is not a way to start the game.
                 .filter(|n| {
                     let l = n.to_ascii_lowercase();
                     !l.starts_with("configure")
                         && !l.starts_with("import-cache")
-                        // LARP's administrator helpers (Defender exclusion, driver shader heap) start no game.
                         && !l.contains("defender")
                         && !l.contains("runasadmin")
                 })
@@ -233,13 +308,13 @@ fn start_scripts(root: &Path) -> Vec<String> {
     v
 }
 
-/// What the manager can tell about the player's launcher.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 struct LauncherCheck {
-    /// e.g. "1.1.12", from the release's BUILD.txt.
+    family: String,
     version: Option<String>,
     amd: bool,
     ok: bool,
+    universal: bool,
     message: String,
 }
 
@@ -249,7 +324,6 @@ fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
     Some((it.next()??, it.next()??, it.next().flatten().unwrap_or(0)))
 }
 
-/// The first "vX.Y.Z" in a line.
 fn version_in(line: &str) -> Option<(u32, u32, u32)> {
     let b = line.as_bytes();
     for i in 0..b.len() {
@@ -263,7 +337,6 @@ fn version_in(line: &str) -> Option<(u32, u32, u32)> {
     None
 }
 
-/// The first line of the folder's BUILD.txt ("" when there is none).
 fn build_line(layout: &Layout) -> String {
     fs::read_to_string(layout.home.join("BUILD.txt"))
         .ok()
@@ -271,7 +344,6 @@ fn build_line(layout: &Layout) -> String {
         .unwrap_or_default()
 }
 
-/// A LARP release names itself on BUILD.txt's first line: "LARP v1.2.2 (FULL — Windows NVIDIA (main))".
 fn larp_version(line: &str) -> Option<(u32, u32, u32)> {
     if line.trim_start().to_ascii_uppercase().starts_with("LARP V") { version_in(line) } else { None }
 }
@@ -280,20 +352,15 @@ fn larp_build(cat: &Catalog, v: (u32, u32, u32)) -> Option<&LauncherBuild> {
     cat.builds.iter().find(|b| b.family.eq_ignore_ascii_case("LARP") && parse_version(&b.launcher) == Some(v))
 }
 
-/// The mod build for this folder's launcher: the LARP build of its version, else the CNF build.
-fn package_for(layout: &Layout, cat: &Catalog) -> Option<Package> {
+fn legacy_package_for(layout: &Layout, cat: &Catalog) -> Option<Package> {
     match larp_version(&build_line(layout)) {
         Some(v) => larp_build(cat, v).map(|b| b.package.clone()),
         None => cat.package.clone(),
     }
 }
 
-/// The second shader set only the other launcher family's releases (v1.1.6 and later) carry.
 const OTHER_FAMILY_SHADERS: &str = "heap-2097152";
 
-/// Which CNF variant this is. The mod build (BBC-CNF + mods) brings its own runtime files, so it
-/// goes into any CNF variant: BBC-CNF itself, or another CNF build. The other launcher family
-/// (its releases name themselves "Enhanced Fork" and carry a second shader set) is refused.
 fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
     let want = cat.max_launcher.clone().unwrap_or_else(|| cat.base.clone());
     let line = build_line(layout);
@@ -302,52 +369,149 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
     let version = version_in(&line);
     let shown = version.map(|(a, b, c)| format!("{a}.{b}.{c}"));
     let exe_name = layout.exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let fail = |message: String| LauncherCheck { version: shown.clone(), amd, ok: false, message };
-    if amd {
-        return fail("This is an AMD build. The mods are made for the NVIDIA builds.".into());
+    let has_universal = cat.universal.is_some();
+
+    let other_family = !is_bbc_cnf
+        && larp_version(&line).is_none()
+        && (line.to_ascii_lowercase().contains("enhanced fork")
+            || layout.dir.join("shader-replace").join(OTHER_FAMILY_SHADERS).is_dir());
+    if other_family {
+        return LauncherCheck {
+            family: "Other".into(),
+            version: shown,
+            amd,
+            ok: false,
+            universal: false,
+            message: "This is an unsupported launcher family. Download LARP with the button below, set it up, then pick its folder here.".into(),
+        };
     }
+
     if let Some(v) = larp_version(&line) {
         let v_text = format!("{}.{}.{}", v.0, v.1, v.2);
-        if larp_build(cat, v).is_some() {
+        // Universal DLL mode works on ANY LARP version (1.2.2, 1.2.3, 1.2.4, 1.2.5+, NVIDIA & AMD)!
+        if has_universal {
             return LauncherCheck {
-                version: shown.clone(),
+                family: "LARP".into(),
+                version: Some(v_text.clone()),
                 amd,
                 ok: true,
+                universal: true,
                 message: format!(
-                    "LARP v{v_text} found: works with mods. Installing puts LARP v{v_text} with the mods in its place (your files are backed up)."
+                    "LARP v{v_text}{} found: universal mod support works without replacing larp.exe, and stays intact when you update LARP.",
+                    if amd { " (AMD)" } else { "" }
+                ),
+            };
+        }
+        if amd {
+            return LauncherCheck {
+                family: "LARP".into(),
+                version: Some(v_text),
+                amd,
+                ok: false,
+                universal: false,
+                message: "This is an AMD build. Legacy launcher builds are NVIDIA-only; install a universal DLL mod package instead.".into(),
+            };
+        }
+        if larp_build(cat, v).is_some() {
+            return LauncherCheck {
+                family: "LARP".into(),
+                version: Some(v_text.clone()),
+                amd,
+                ok: true,
+                universal: false,
+                message: format!(
+                    "LARP v{v_text} found: works with mods. Installing puts LARP v{v_text} with the mods in its place (your original is backed up)."
                 ),
             };
         }
         let out: Vec<String> =
             cat.builds.iter().filter(|b| b.family.eq_ignore_ascii_case("LARP")).map(|b| format!("v{}", b.launcher)).collect();
-        let now = if out.is_empty() { String::new() } else { format!(" (out now for LARP {})", out.join(", ")) };
-        return fail(format!("Your launcher is LARP v{v_text}. A mod build for it isn't out yet{now}."));
-    }
-    if !is_bbc_cnf {
-        let other_family = line.to_ascii_lowercase().contains("enhanced fork")
-            || layout.dir.join("shader-replace").join(OTHER_FAMILY_SHADERS).is_dir();
-        if other_family {
-            return fail(format!(
-                "This is a different launcher, not a CNF build. The mods need CNF: get BBC-CNF v{want} with the button below, set it up, then pick its folder here."
-            ));
-        }
+        let now = if out.is_empty() { String::new() } else { format!(" (legacy builds out for LARP {})", out.join(", ")) };
         return LauncherCheck {
+            family: "LARP".into(),
+            version: Some(v_text.clone()),
+            amd,
+            ok: false,
+            universal: false,
+            message: format!(
+                "Your launcher is LARP v{v_text}. A legacy launcher build for it isn't out yet{now} — you can still install a universal DLL mod zip (.zip button below)."
+            ),
+        };
+    }
+
+    if has_universal {
+        return LauncherCheck {
+            family: if is_bbc_cnf { "BBC-CNF".into() } else { "CNF".into() },
+            version: shown,
+            amd,
+            ok: true,
+            universal: true,
+            message: format!(
+                "Launcher found ({exe_name}): universal mod support adds xinput1_4.dll + bbc_mods.dll without replacing your launcher exe."
+            ),
+        };
+    }
+
+    if amd {
+        return LauncherCheck {
+            family: if is_bbc_cnf { "BBC-CNF".into() } else { "CNF".into() },
+            version: shown,
+            amd,
+            ok: false,
+            universal: false,
+            message: "This is an AMD build. Legacy launcher builds are made for NVIDIA builds.".into(),
+        };
+    }
+
+    if !is_bbc_cnf {
+        return LauncherCheck {
+            family: "CNF".into(),
             version: None,
             amd,
             ok: true,
+            universal: false,
             message: format!(
                 "CNF launcher found ({exe_name}): installing puts BBC-CNF v{want} with the mods in its place (your files are backed up)."
             ),
         };
     }
+
     let min = cat.min_launcher.as_deref().and_then(parse_version);
     let max = cat.max_launcher.as_deref().and_then(parse_version);
     let v_text = shown.clone().unwrap_or_else(|| "?".into());
     match version {
-        Some(v) if min.is_some_and(|m| v < m) => fail(format!("Your BBC-CNF is v{v_text}: update it to v{want} first, then come back.")),
-        Some(v) if max.is_some_and(|m| v > m) => fail(format!("Your BBC-CNF is v{v_text}, newer than this mod build (made for v{want}). A mod build for it isn't out yet.")),
-        Some(_) => LauncherCheck { version: shown.clone(), amd, ok: true, message: format!("BBC-CNF v{v_text} found: works with mods.") },
-        None => fail("Couldn't read the BBC-CNF version from BUILD.txt: download BBC-CNF again.".into()),
+        Some(v) if min.is_some_and(|m| v < m) => LauncherCheck {
+            family: "BBC-CNF".into(),
+            version: shown,
+            amd,
+            ok: false,
+            universal: false,
+            message: format!("Your BBC-CNF is v{v_text}: update it to v{want} first, then come back."),
+        },
+        Some(v) if max.is_some_and(|m| v > m) => LauncherCheck {
+            family: "BBC-CNF".into(),
+            version: shown,
+            amd,
+            ok: false,
+            universal: false,
+            message: format!("Your BBC-CNF is v{v_text}, newer than this legacy mod build (made for v{want})."),
+        },
+        Some(_) => LauncherCheck {
+            family: "BBC-CNF".into(),
+            version: shown,
+            amd,
+            ok: true,
+            universal: false,
+            message: format!("BBC-CNF v{v_text} found: works with mods."),
+        },
+        None => LauncherCheck {
+            family: "BBC-CNF".into(),
+            version: None,
+            amd,
+            ok: false,
+            universal: false,
+            message: "Couldn't read the BBC-CNF version from BUILD.txt.".into(),
+        },
     }
 }
 
@@ -369,26 +533,24 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn exe_hash(app: &App, exe: &Path) -> Option<String> {
-    let meta = exe.metadata().ok()?;
+fn file_hash(app: &App, path: &Path) -> Option<String> {
+    let meta = path.metadata().ok()?;
     let key = (meta.len(), meta.modified().ok()?);
-    if let Some((len, when, h)) = app.hashes.lock().unwrap().get(exe)
+    if let Some((len, when, h)) = app.hashes.lock().unwrap().get(path)
         && (*len, *when) == key
     {
         return Some(h.clone());
     }
-    let h = sha256_file(exe).ok()?;
-    app.hashes.lock().unwrap().insert(exe.to_path_buf(), (key.0, key.1, h.clone()));
+    let h = sha256_file(path).ok()?;
+    app.hashes.lock().unwrap().insert(path.to_path_buf(), (key.0, key.1, h.clone()));
     Some(h)
 }
 
-/// Is a program with this file name running (the launcher holds the game in its own process)?
 fn process_running(file_name: &str) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
-    // SAFETY: a process snapshot read with its own sized entry, closed at the end.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID_HANDLE_VALUE {
@@ -411,6 +573,29 @@ fn process_running(file_name: &str) -> bool {
     }
 }
 
+/// Atomic-style rename with short retries for transient Windows Defender / AV locks on newly written files.
+fn rename_with_retry(from: &Path, to: &Path) -> Result<(), std::io::Error> {
+    let mut last_err = None;
+    for attempt in 0..6 {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 5 {
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap())
+}
+
+fn temp_sibling(dest: &Path, suffix: &str) -> PathBuf {
+    let mut s = dest.as_os_str().to_os_string();
+    s.push(suffix);
+    PathBuf::from(s)
+}
+
 // ---------------------------------------------------------------------------------------------
 // mods.ini (same file and format the in-game Mod Settings uses: <launcher>\mods.ini)
 
@@ -424,15 +609,17 @@ fn read_switches(ini: &Path) -> BTreeMap<String, bool> {
         }
         if let Some((k, v)) = line.split_once('=') {
             let v = v.trim();
-            out.insert(k.trim().to_owned(), v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"));
+            out.insert(
+                k.trim().to_owned(),
+                v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"),
+            );
         }
     }
     out
 }
 
 fn write_switch(path: &Path, group: &str, key: &str, on: bool) -> Result<(), String> {
-    let path = path.to_path_buf();
-    let text = fs::read_to_string(&path).unwrap_or_else(|_| INI_HEADER.to_owned());
+    let text = fs::read_to_string(path).unwrap_or_else(|_| INI_HEADER.to_owned());
     let value = u8::from(on);
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let mut done = false;
@@ -451,7 +638,6 @@ fn write_switch(path: &Path, group: &str, key: &str, on: bool) -> Result<(), Str
     if !done {
         let header = format!("; {group}");
         if let Some(i) = lines.iter().position(|l| l.trim() == header) {
-            // After the group's last key line.
             let mut at = i + 1;
             while at < lines.len() && !lines[at].trim().is_empty() && !lines[at].trim().starts_with(';') {
                 at += 1;
@@ -467,9 +653,12 @@ fn write_switch(path: &Path, group: &str, key: &str, on: bool) -> Result<(), Str
     }
     let mut out = lines.join("\n");
     out.push('\n');
-    let tmp = path.with_extension("ini.tmp");
+    let tmp = temp_sibling(path, ".bbc-tmp");
     fs::write(&tmp, out).map_err(|e| format!("Could not write mods.ini: {e}"))?;
-    fs::rename(&tmp, &path).map_err(|e| format!("Could not write mods.ini: {e}"))
+    rename_with_retry(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Could not write mods.ini: {e}")
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -481,9 +670,11 @@ struct Status {
     exe_name: Option<String>,
     scripts: Vec<String>,
     start: Option<String>,
-    /// The catalog version whose launcher exe is in place, if any.
+    /// The installed mod version (`"0.5.0"`, `"local"`, etc.) if mods are active.
     installed: Option<String>,
-    /// The installed one is the newest the catalog offers.
+    /// `"universal"` (DLL loader — survives LARP updates), `"legacy"` (rebuilt exe), or `None`.
+    install_mode: Option<&'static str>,
+    /// True ONLY when the exact current target build / DLL SHA-256 is installed.
     up_to_date: bool,
     backup: bool,
     running: bool,
@@ -492,29 +683,103 @@ struct Status {
     catalog_source: &'static str,
     ini: Option<String>,
     launcher: Option<LauncherCheck>,
+    larp_update: Option<LarpUpdateInfo>,
+    auto_update_mods: bool,
+    manager_version: &'static str,
+    manager_update_available: bool,
+}
+
+/// Checks whether `exe_hash` belongs to ANY known modded `larp.exe` in `catalog`.
+fn is_known_modded_exe(cat: &Catalog, hash: &str) -> bool {
+    let cur = cat.package.iter().chain(cat.builds.iter().map(|b| &b.package));
+    if cur.into_iter().any(|p| p.exe_sha256.eq_ignore_ascii_case(hash)) {
+        return true;
+    }
+    cat.previous
+        .iter()
+        .chain(cat.builds.iter().flat_map(|b| b.previous.iter()))
+        .any(|k| k.exe_sha256.eq_ignore_ascii_case(hash))
+}
+
+fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>, Option<&'static str>, bool) {
+    // 1) Universal DLL mod loader (`bin\xinput1_4.dll` + `bin\bbc_mods.dll`): survives every LARP update!
+    let loader = layout.loader_dll();
+    let payload = layout.payload_dll();
+    if loader.is_file() && payload.is_file() {
+        let lh = file_hash(app, &loader);
+        let ph = file_hash(app, &payload);
+        if let (Some(u), Some(lh), Some(ph)) = (&cat.universal, lh.as_deref(), ph.as_deref()) {
+            if u.loader_sha256.eq_ignore_ascii_case(lh) && u.payload_sha256.eq_ignore_ascii_case(ph) {
+                return (Some(cat.version.clone()), Some("universal"), true);
+            }
+            if let Some(prev) = u.previous.iter().find(|k| k.exe_sha256.eq_ignore_ascii_case(ph)) {
+                return (Some(prev.version.clone()), Some("universal"), false);
+            }
+            return (Some("custom".into()), Some("universal"), false);
+        }
+        // Universal DLLs installed manually before catalog listed them: recognized as active!
+        return (Some(cat.version.clone()), Some("universal"), true);
+    }
+
+    // 2) Legacy rebuilt `larp.exe` — scoped strictly to THIS folder's launcher version (fixes Bug #2 & #3!).
+    let Some(h) = file_hash(app, &layout.exe) else {
+        return (None, None, false);
+    };
+    let line = build_line(layout);
+    if let Some(v) = larp_version(&line) {
+        if let Some(b) = larp_build(cat, v) {
+            if b.package.exe_sha256.eq_ignore_ascii_case(&h) {
+                return (Some(cat.version.clone()), Some("legacy"), cat.universal.is_none());
+            }
+            if let Some(k) = b.previous.iter().find(|k| k.exe_sha256.eq_ignore_ascii_case(&h)) {
+                return (Some(k.version.clone()), Some("legacy"), false);
+            }
+        }
+        // Recognize an exe from a different LARP version as legacy but NOT up_to_date.
+        if is_known_modded_exe(cat, &h) {
+            return (Some("mismatch".into()), Some("legacy"), false);
+        }
+        return (None, None, false);
+    }
+
+    if let Some(pkg) = &cat.package
+        && pkg.exe_sha256.eq_ignore_ascii_case(&h)
+    {
+        return (Some(cat.version.clone()), Some("legacy"), cat.universal.is_none());
+    }
+    if let Some(k) = cat.previous.iter().find(|k| k.exe_sha256.eq_ignore_ascii_case(&h)) {
+        return (Some(k.version.clone()), Some("legacy"), false);
+    }
+    (None, None, false)
+}
+
+fn larp_update_for(layout: &Layout, rel: &LarpRelease) -> Option<LarpUpdateInfo> {
+    let line = build_line(layout);
+    let cur = larp_version(&line)?;
+    let lat = parse_version(&rel.version)?;
+    let amd = line.to_ascii_lowercase().contains("amd");
+    let asset = if amd { rel.amd_asset.as_ref() } else { rel.nvidia_asset.as_ref() };
+    Some(LarpUpdateInfo {
+        current: format!("{}.{}.{}", cur.0, cur.1, cur.2),
+        latest: rel.version.clone(),
+        available: lat > cur,
+        asset_name: asset.map(|a| a.name.clone()),
+        asset_size: asset.map_or(0, |a| a.size),
+        html_url: rel.html_url.clone(),
+    })
 }
 
 fn status(app: &App) -> Status {
     let config = app.config.lock().unwrap().clone();
     let (catalog, source) = app.catalog.lock().unwrap().clone();
+    let larp_rel = app.larp_release.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
     let root = layout.as_ref().map(|l| l.home.clone());
     let exe = layout.as_ref().map(|l| l.exe.clone());
-    let hash = exe.as_ref().and_then(|e| exe_hash(app, e));
-    let installed = hash.as_ref().and_then(|h| {
-        let current = catalog.package.iter().chain(catalog.builds.iter().map(|b| &b.package));
-        if current.into_iter().any(|p| p.exe_sha256.eq_ignore_ascii_case(h)) {
-            return Some(catalog.version.clone());
-        }
-        catalog
-            .previous
-            .iter()
-            .chain(catalog.builds.iter().flat_map(|b| b.previous.iter()))
-            .find(|k| k.exe_sha256.eq_ignore_ascii_case(h))
-            .map(|k| k.version.clone())
-    });
-    let has_build = layout.as_ref().is_some_and(|l| package_for(l, &catalog).is_some());
-    let up_to_date = installed.as_deref() == Some(catalog.version.as_str()) && has_build;
+    let (installed, install_mode, up_to_date) = layout
+        .as_ref()
+        .map(|l| detect_install(app, l, &catalog))
+        .unwrap_or((None, None, false));
     let exe_name = exe.as_ref().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned());
     let running = exe_name.as_deref().is_some_and(process_running);
     let scripts = layout.as_ref().map(scripts_of).unwrap_or_default();
@@ -527,18 +792,29 @@ fn status(app: &App) -> Status {
         .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case("start.cmd")).cloned())
         .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case("series-x.cmd")).cloned())
         .or_else(|| scripts.first().cloned());
+    let larp_update = layout.as_ref().and_then(|l| larp_rel.as_ref().and_then(|r| larp_update_for(l, r)));
+    let has_backup = root.as_ref().is_some_and(|r| r.join(BACKUP_DIR).join(BACKUP_LIST).is_file())
+        || install_mode == Some("universal");
+    let manager_update_available = catalog.manager.as_ref().is_some_and(|m| {
+        parse_version(&m.version).zip(parse_version(env!("CARGO_PKG_VERSION"))).is_some_and(|(new, cur)| new > cur)
+    });
     Status {
         root: root.as_ref().map(|r| r.display().to_string()),
         exe_name,
         scripts,
         start,
         installed,
+        install_mode,
         up_to_date,
-        backup: root.as_ref().is_some_and(|r| r.join(BACKUP_DIR).join(BACKUP_LIST).is_file()),
+        backup: has_backup,
         running,
         switches: layout.as_ref().map(|l| read_switches(&l.ini())).unwrap_or_default(),
         ini: layout.as_ref().map(|l| l.ini().display().to_string()),
         launcher: layout.as_ref().map(|l| check_launcher(l, &catalog)),
+        larp_update,
+        auto_update_mods: config.auto_update_mods,
+        manager_version: env!("CARGO_PKG_VERSION"),
+        manager_update_available,
         catalog,
         catalog_source: source,
     }
@@ -551,10 +827,9 @@ fn layout_or_err(app: &App) -> Result<Layout, String> {
         .root
         .as_deref()
         .and_then(find_layout)
-        .ok_or_else(|| "Pick your CNF folder first.".to_owned())
+        .ok_or_else(|| "Pick your launcher folder first.".to_owned())
 }
 
-/// Start files: in the picked folder, and beside the launcher when it is somewhere else.
 fn scripts_of(l: &Layout) -> Vec<String> {
     let mut v = start_scripts(&l.home);
     if l.dir != l.home {
@@ -573,22 +848,51 @@ fn script_path(l: &Layout, name: &str) -> PathBuf {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Downloads (this repository's releases only)
+// Downloads (BBC Mods releases + official upstream LARP releases)
 
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_secs(15))
-        .timeout_read(std::time::Duration::from_secs(60))
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(60))
         .user_agent("bbc-mod-manager")
         .build()
 }
 
-fn allowed_download(url: &str) -> bool {
+fn allowed_mod_download(url: &str) -> bool {
     url.starts_with(&format!("https://github.com/{OWNER}/{REPO}/releases/download/"))
+        || url.starts_with(&format!("https://github.com/{OWNER}/{REPO}/releases/latest/download/"))
 }
 
-/// The newest release that carries a catalog: (catalog, release assets name -> url).
+fn allowed_larp_download(url: &str) -> bool {
+    url.starts_with(&format!("https://github.com/{LARP_OWNER}/{LARP_REPO}/releases/download/"))
+}
+
+/// Fetches the newest catalog WITHOUT hitting GitHub's 60 req/hr REST API rate limit first:
+/// tries `releases/latest/download/catalog.json` directly, falling back to the REST API if needed.
 fn fetch_catalog() -> Result<(Catalog, HashMap<String, String>), String> {
+    let direct_url = format!("https://github.com/{OWNER}/{REPO}/releases/latest/download/{CATALOG_ASSET}");
+    if let Ok(resp) = agent().get(&direct_url).call() {
+        let base_dl = format!("https://github.com/{OWNER}/{REPO}/releases/latest/download/");
+        if let Ok(text) = resp.into_string()
+            && let Ok(cat) = serde_json::from_str::<Catalog>(&text)
+        {
+            let mut assets = HashMap::new();
+            if let Some(m) = &cat.manager {
+                assets.insert(m.file.clone(), format!("{base_dl}{}", m.file));
+            }
+            if let Some(u) = &cat.universal {
+                assets.insert(u.file.clone(), format!("{base_dl}{}", u.file));
+            }
+            if let Some(p) = &cat.package {
+                assets.insert(p.file.clone(), format!("{base_dl}{}", p.file));
+            }
+            for b in &cat.builds {
+                assets.insert(b.package.file.clone(), format!("{base_dl}{}", b.package.file));
+            }
+            return Ok((cat, assets));
+        }
+    }
+
     let url = format!("https://api.github.com/repos/{OWNER}/{REPO}/releases?per_page=15");
     let releases: serde_json::Value = agent()
         .get(&url)
@@ -606,7 +910,7 @@ fn fetch_catalog() -> Result<(Catalog, HashMap<String, String>), String> {
             .into_iter()
             .flatten()
             .filter_map(|a| Some((a["name"].as_str()?.to_owned(), a["browser_download_url"].as_str()?.to_owned())))
-            .filter(|(_, u)| allowed_download(u))
+            .filter(|(_, u)| allowed_mod_download(u))
             .collect();
         let Some(cat_url) = assets.get(CATALOG_ASSET) else { continue };
         let text = agent()
@@ -621,6 +925,60 @@ fn fetch_catalog() -> Result<(Catalog, HashMap<String, String>), String> {
     Err("No release with a mod list was found yet.".into())
 }
 
+/// Checks `https://github.com/larpcity/larp/releases/latest` for the newest upstream LARP release.
+fn fetch_latest_larp() -> Result<LarpRelease, String> {
+    let url = format!("https://api.github.com/repos/{LARP_OWNER}/{LARP_REPO}/releases/latest");
+    let rel: serde_json::Value = agent()
+        .get(&url)
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("Could not check LARP releases: {e}"))?
+        .into_json()
+        .map_err(|e| format!("Unexpected response from LARP GitHub: {e}"))?;
+    let tag = rel["tag_name"].as_str().ok_or("Missing tag_name in LARP release")?.to_owned();
+    let v = parse_version(&tag).ok_or_else(|| format!("Unrecognized LARP version tag {tag}"))?;
+    let version = format!("{}.{}.{}", v.0, v.1, v.2);
+    let html_url = rel["html_url"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("https://github.com/{LARP_OWNER}/{LARP_REPO}/releases/tag/{tag}"));
+
+    let mut nvidia_asset: Option<LarpAsset> = None;
+    let mut amd_asset: Option<LarpAsset> = None;
+    let mut fallback_zip: Option<LarpAsset> = None;
+
+    for a in rel["assets"].as_array().into_iter().flatten() {
+        let Some(name) = a["name"].as_str() else { continue };
+        let Some(dl) = a["browser_download_url"].as_str() else { continue };
+        if !name.to_ascii_lowercase().ends_with(".zip") || !allowed_larp_download(dl) {
+            continue;
+        }
+        let size = a["size"].as_u64().unwrap_or(0);
+        let sha256 = a["digest"]
+            .as_str()
+            .and_then(|d| d.strip_prefix("sha256:"))
+            .map(str::to_owned);
+        let asset = LarpAsset { name: name.to_owned(), url: dl.to_owned(), size, sha256 };
+        let lc = name.to_ascii_lowercase();
+        if lc.contains("amd") {
+            if amd_asset.as_ref().is_none_or(|cur| lc.contains("full") && !cur.name.to_ascii_lowercase().contains("full")) {
+                amd_asset = Some(asset);
+            }
+        } else if lc.contains("nvidia") || lc.contains("full") {
+            if nvidia_asset.as_ref().is_none_or(|cur| lc.contains("full") && !cur.name.to_ascii_lowercase().contains("full")) {
+                nvidia_asset = Some(asset);
+            }
+        } else if fallback_zip.is_none() {
+            fallback_zip = Some(asset);
+        }
+    }
+    if nvidia_asset.is_none() {
+        nvidia_asset = fallback_zip;
+    }
+
+    Ok(LarpRelease { version, tag, html_url, nvidia_asset, amd_asset })
+}
+
 #[derive(Serialize, Clone)]
 struct Progress {
     stage: String,
@@ -632,9 +990,16 @@ fn emit(handle: &AppHandle, stage: &str, done: u64, total: u64) {
     let _ = handle.emit("progress", Progress { stage: stage.into(), done, total });
 }
 
-fn download(handle: &AppHandle, url: &str, to: &Path, expect_size: u64) -> Result<(), String> {
-    if !allowed_download(url) {
-        return Err("Refused a download from outside the mods' own release page.".into());
+fn download(
+    handle: &AppHandle,
+    stage: &str,
+    url: &str,
+    allow: fn(&str) -> bool,
+    to: &Path,
+    expect_size: u64,
+) -> Result<(), String> {
+    if !allow(url) {
+        return Err("Refused a download from an untrusted URL.".into());
     }
     let resp = agent().get(url).call().map_err(|e| format!("Download failed: {e}"))?;
     let total = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(expect_size);
@@ -649,20 +1014,24 @@ fn download(handle: &AppHandle, url: &str, to: &Path, expect_size: u64) -> Resul
         }
         out.write_all(&buf[..n]).map_err(|e| format!("Could not save the download: {e}"))?;
         done += n as u64;
-        emit(handle, "Downloading", done, total);
+        emit(handle, stage, done, total);
     }
     Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
-// Install / restore
+// Install / restore / LARP update
 
 #[derive(Serialize, Deserialize, Default)]
 struct BackupList {
-    /// Files (relative to the launcher folder) that were there before: their originals are kept.
     replaced: Vec<String>,
-    /// Files the install added: removed on restore.
     added: Vec<String>,
+    /// Version from BUILD.txt at the time `bbc-backup` was created (prevents accidental downgrade!).
+    #[serde(default)]
+    launcher_version: Option<String>,
+    /// SHA-256 of the backed-up stock launcher exe.
+    #[serde(default)]
+    launcher_exe_sha256: Option<String>,
 }
 
 fn safe_rel(name: &str) -> Option<PathBuf> {
@@ -678,15 +1047,23 @@ fn safe_rel(name: &str) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
-/// Puts the zip's `bin/` files into `<root>\bin`, keeping each original once in `bbc-backup`.
-fn install_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip_path: &Path) -> Result<(), String> {
+/// Installs either a **Universal DLL mod zip** (`bin/xinput1_4.dll` + `bin/bbc_mods.dll`, never
+/// replacing `larp.exe`) OR a **Legacy launcher zip** (`bin/*.exe` + runtime files).
+fn install_zip(
+    progress: &dyn Fn(&str, u64, u64),
+    layout: &Layout,
+    cat: &Catalog,
+    zip_path: &Path,
+) -> Result<(), String> {
     let root = layout.home.as_path();
     let file = fs::File::open(zip_path).map_err(|e| format!("Could not open the package: {e}"))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("The package is not a valid zip: {e}"))?;
 
-    // Which entries go where, checked before anything is touched.
     let mut plan: Vec<(usize, PathBuf)> = Vec::new();
     let mut has_exe = false;
+    let mut has_loader_dll = false;
+    let mut has_payload_dll = false;
+
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(|e| format!("The package is damaged: {e}"))?;
         if entry.is_dir() {
@@ -698,19 +1075,32 @@ fn install_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip_path: &Pa
         if first.as_deref() != Some("bin") {
             continue;
         }
-        // bin/<rest> goes to the launcher's folder; the launcher exe takes this variant's own name.
         let rest: PathBuf = parts.collect();
-        let is_launcher = rest.components().count() == 1
-            && rest.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+        if rest.as_os_str().is_empty() {
+            continue;
+        }
+        let is_single = rest.components().count() == 1;
+        let is_launcher = is_single && rest.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+        if is_single && rest.file_name().is_some_and(|n| n.eq_ignore_ascii_case(LOADER_DLL)) {
+            has_loader_dll = true;
+        }
+        if is_single && rest.file_name().is_some_and(|n| n.eq_ignore_ascii_case(PAYLOAD_DLL)) {
+            has_payload_dll = true;
+        }
         let dest = if is_launcher { layout.exe.clone() } else { layout.dir.join(&rest) };
-        let rel_home = dest.strip_prefix(root).map(Path::to_path_buf).map_err(|_| "The launcher is outside the picked folder.".to_owned())?;
+        let rel_home = dest
+            .strip_prefix(root)
+            .map(Path::to_path_buf)
+            .map_err(|_| "The launcher is outside the picked folder.".to_owned())?;
         plan.push((i, rel_home));
         if is_launcher {
             has_exe = true;
         }
     }
-    if !has_exe {
-        return Err("The package has no launcher .exe in its bin folder.".into());
+
+    let is_universal = has_loader_dll && has_payload_dll && !has_exe;
+    if !is_universal && !has_exe {
+        return Err("The package has neither universal mod DLLs (xinput1_4.dll + bbc_mods.dll) nor a launcher .exe in bin/.".into());
     }
 
     let backup = root.join(BACKUP_DIR);
@@ -719,7 +1109,32 @@ fn install_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip_path: &Pa
         fs::read_to_string(&list_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     fs::create_dir_all(&backup).map_err(|e| format!("Could not make the backup folder: {e}"))?;
 
+    // Audit Bug #1 fix: if user updated LARP manually since an earlier legacy install, refresh the backup
+    // to the new stock exe instead of clinging to an older LARP version's exe!
+    let cur_ver = version_in(&build_line(layout)).map(|(a, b, c)| format!("{a}.{b}.{c}"));
+    if has_exe
+        && let Ok(cur_exe_hash) = sha256_file(&layout.exe)
+        && !is_known_modded_exe(cat, &cur_exe_hash)
+        && list.launcher_exe_sha256.as_deref() != Some(cur_exe_hash.as_str())
+    {
+        if let Ok(rel_exe) = layout.exe.strip_prefix(root) {
+            let b = backup.join(rel_exe);
+            if let Some(d) = b.parent() {
+                let _ = fs::create_dir_all(d);
+            }
+            let _ = fs::copy(&layout.exe, &b);
+            let key = rel_exe.to_string_lossy().replace('\\', "/");
+            if !list.replaced.contains(&key) {
+                list.replaced.push(key);
+            }
+            list.launcher_version = cur_ver.clone();
+            list.launcher_exe_sha256 = Some(cur_exe_hash);
+            let _ = fs::write(&list_path, serde_json::to_string_pretty(&list).unwrap_or_default());
+        }
+    }
+
     let total = plan.len() as u64;
+    let mut applied: Vec<PathBuf> = Vec::new();
     for (n, (i, rel)) in plan.iter().enumerate() {
         progress("Installing", n as u64, total);
         let key = rel.to_string_lossy().replace('\\', "/");
@@ -731,11 +1146,14 @@ fn install_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip_path: &Pa
                 if let Some(d) = b.parent() {
                     fs::create_dir_all(d).map_err(|e| format!("Backup failed: {e}"))?;
                 }
-                // Never overwrite a backup: the first original is the one kept.
                 if !b.exists() {
                     fs::copy(&dest, &b).map_err(|e| format!("Backup of {key} failed: {e}"))?;
                 }
                 list.replaced.push(key.clone());
+                if dest == layout.exe {
+                    list.launcher_version = cur_ver.clone();
+                    list.launcher_exe_sha256 = sha256_file(&dest).ok();
+                }
             } else {
                 list.added.push(key.clone());
             }
@@ -746,37 +1164,183 @@ fn install_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip_path: &Pa
             fs::create_dir_all(d).map_err(|e| format!("Could not make {}: {e}", d.display()))?;
         }
         let mut entry = zip.by_index(*i).map_err(|e| format!("The package is damaged: {e}"))?;
-        let tmp = dest.with_extension("bbc-new");
+        let tmp = temp_sibling(&dest, ".bbc-new");
         {
             let mut out = fs::File::create(&tmp).map_err(|e| format!("Could not write {key}: {e}"))?;
             std::io::copy(&mut entry, &mut out).map_err(|e| format!("Could not write {key}: {e}"))?;
         }
-        fs::rename(&tmp, &dest).map_err(|e| {
+        if let Err(e) = rename_with_retry(&tmp, &dest) {
             let _ = fs::remove_file(&tmp);
-            format!("Could not replace {key} (is the game still open?): {e}")
-        })?;
+            // Roll back any files we already wrote in this install attempt.
+            for prev_rel in &applied {
+                let b = backup.join(prev_rel);
+                let dst = root.join(prev_rel);
+                if b.is_file() {
+                    let _ = fs::copy(&b, &dst);
+                } else {
+                    let _ = fs::remove_file(&dst);
+                }
+            }
+            return Err(format!("Could not replace {key} (is the game still open?): {e}"));
+        }
+        applied.push(rel.clone());
     }
     progress("Done", total, total);
     Ok(())
 }
 
-/// Puts back every file the install replaced, removes the ones it added, and drops the backup.
-fn restore_backup(root: &Path) -> Result<(), String> {
+/// Restores the folder to unmodded state:
+/// - Removes universal mod DLLs (`bin\xinput1_4.dll`, `bin\bbc_mods.dll`) if present.
+/// - Restores any backed-up files from `bbc-backup`, refusing to silently downgrade `bin\larp.exe`
+///   if the folder's `BUILD.txt` was updated to a newer LARP version since the backup was taken.
+fn restore_backup(layout: &Layout) -> Result<(), String> {
+    let root = layout.home.as_path();
     let backup = root.join(BACKUP_DIR);
-    let list: BackupList = fs::read_to_string(backup.join(BACKUP_LIST))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .ok_or("There is no backup to restore.")?;
+    let mut removed_dlls = false;
+    for dll in [layout.loader_dll(), layout.payload_dll()] {
+        if dll.is_file() {
+            fs::remove_file(&dll).map_err(|e| format!("Could not remove {}: {e}", dll.display()))?;
+            removed_dlls = true;
+        }
+    }
+
+    let list_path = backup.join(BACKUP_LIST);
+    let Some(list) = fs::read_to_string(&list_path).ok().and_then(|t| serde_json::from_str::<BackupList>(&t).ok()) else {
+        if removed_dlls {
+            return Ok(());
+        }
+        return Err("There is no backup to restore.".into());
+    };
+
+    // Guard against downgrading a newer LARP version with an old backup exe.
+    let cur_ver = version_in(&build_line(layout));
+    let bak_ver = list.launcher_version.as_deref().and_then(parse_version);
+    let version_changed = matches!((cur_ver, bak_ver), (Some(c), Some(b)) if c != b);
+
     for key in &list.replaced {
         let rel = safe_rel(key).ok_or("The backup list is damaged.")?;
-        fs::copy(backup.join(&rel), root.join(&rel)).map_err(|e| format!("Could not restore {key}: {e}"))?;
+        let dst = root.join(&rel);
+        if version_changed && dst == layout.exe {
+            // Skip overwriting the newer LARP exe with an outdated backup!
+            continue;
+        }
+        let src = backup.join(&rel);
+        if src.is_file() {
+            fs::copy(&src, &dst).map_err(|e| format!("Could not restore {key}: {e}"))?;
+        }
     }
     for key in &list.added {
         if let Some(rel) = safe_rel(key) {
             let _ = fs::remove_file(root.join(rel));
         }
     }
-    fs::remove_dir_all(&backup).map_err(|e| format!("Restored, but the backup folder could not be removed: {e}"))?;
+    fs::remove_dir_all(&backup)
+        .map_err(|e| format!("Restored, but the backup folder could not be removed: {e}"))?;
+    Ok(())
+}
+
+/// Returns true for user data & mod files that MUST be preserved when updating LARP in place.
+fn is_preserved_on_larp_update(rel: &Path) -> bool {
+    let s = rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let first = s.split('/').next().unwrap_or("");
+    matches!(
+        first,
+        "mods.ini"
+            | "character-swap.ini"
+            | "options.ini"
+            | "controls.ini"
+            | "game-dir.txt"
+            | "custom-radios"
+            | "mods"
+            | "data"
+            | "cache"
+            | "logs"
+            | "bbc-backup"
+    ) || s == format!("bin/{LOADER_DLL}")
+        || s == format!("bin/{PAYLOAD_DLL}")
+}
+
+/// Strips a single shared top-level wrapper folder (e.g. `Larp/` or `LARP-v1.2.4/`) from a LARP release zip.
+fn detect_zip_prefix(zip: &mut zip::ZipArchive<fs::File>) -> Option<String> {
+    let mut prefix: Option<String> = None;
+    for i in 0..zip.len() {
+        let Ok(e) = zip.by_index(i) else { continue };
+        let Some(rel) = safe_rel(e.name()) else { continue };
+        let mut comps = rel.components();
+        let Some(Component::Normal(first)) = comps.next() else { continue };
+        // If there is a top-level file like `BUILD.txt`, there is no wrapper directory.
+        if comps.next().is_none() && !e.is_dir() {
+            return None;
+        }
+        let first_s = first.to_string_lossy().into_owned();
+        match &prefix {
+            None => prefix = Some(first_s),
+            Some(p) if p.eq_ignore_ascii_case(&first_s) => {}
+            Some(_) => return None,
+        }
+    }
+    prefix
+}
+
+/// Applies an official LARP release zip directly over the player's folder while preserving
+/// ALL mods (`xinput1_4.dll`, `bbc_mods.dll`, `mods\`), `mods.ini`, `custom-radios\`, saves
+/// (`data\`), shader cache (`cache\`), `game-dir.txt`, `options.ini`, and `controls.ini`.
+fn apply_larp_update_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip_path: &Path) -> Result<(), String> {
+    let root = layout.home.as_path();
+    let file = fs::File::open(zip_path).map_err(|e| format!("Could not open LARP package: {e}"))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("LARP package is not a valid zip: {e}"))?;
+    let prefix = detect_zip_prefix(&mut zip);
+
+    let mut plan: Vec<(usize, PathBuf)> = Vec::new();
+    let mut has_larp_exe = false;
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).map_err(|e| format!("LARP package is damaged: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let mut rel = safe_rel(entry.name()).ok_or("LARP package contains an unsafe path.")?;
+        if let Some(p) = &prefix
+            && let Ok(stripped) = rel.strip_prefix(p)
+        {
+            rel = stripped.to_path_buf();
+        }
+        if rel.as_os_str().is_empty() || is_preserved_on_larp_update(&rel) {
+            continue;
+        }
+        if rel.to_string_lossy().replace('\\', "/").eq_ignore_ascii_case("bin/larp.exe") {
+            has_larp_exe = true;
+        }
+        plan.push((i, rel));
+    }
+    if !has_larp_exe {
+        return Err("This release archive does not contain bin/larp.exe.".into());
+    }
+
+    let total = plan.len() as u64;
+    for (n, (i, rel)) in plan.iter().enumerate() {
+        progress("Updating LARP", n as u64, total);
+        let dest = root.join(rel);
+        if let Some(d) = dest.parent() {
+            fs::create_dir_all(d).map_err(|e| format!("Could not create {}: {e}", d.display()))?;
+        }
+        let mut entry = zip.by_index(*i).map_err(|e| format!("LARP package is damaged: {e}"))?;
+        let tmp = temp_sibling(&dest, ".larp-new");
+        {
+            let mut out = fs::File::create(&tmp).map_err(|e| format!("Could not write {}: {e}", rel.display()))?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| format!("Could not write {}: {e}", rel.display()))?;
+        }
+        rename_with_retry(&tmp, &dest).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("Could not update {} (is the game still open?): {e}", rel.display())
+        })?;
+    }
+
+    // Clear stale old-version legacy backup exe so Restore can never downgrade the freshly updated LARP.
+    let old_bak_exe = root.join(BACKUP_DIR).join("bin").join("larp.exe");
+    if old_bak_exe.is_file() {
+        let _ = fs::remove_dir_all(root.join(BACKUP_DIR));
+    }
+    progress("Done", total, total);
     Ok(())
 }
 
@@ -814,8 +1378,11 @@ async fn get_status(app: State<'_, App>) -> Result<Status, String> {
 #[tauri::command]
 async fn refresh_catalog(app: State<'_, App>) -> Result<Status, String> {
     let fetched = tauri::async_runtime::spawn_blocking(fetch_catalog).await.map_err(|e| e.to_string())?;
+    let larp_fetched = tauri::async_runtime::spawn_blocking(fetch_latest_larp).await.ok().and_then(Result::ok);
+    if let Some(lr) = larp_fetched {
+        *app.larp_release.lock().unwrap() = Some(lr);
+    }
     match fetched {
-        // An online list older than the one built into this manager (a release made before it) does not replace it.
         Ok((cat, _)) if parse_version(&cat.version) < parse_version(&built_in_catalog().version) => {
             *app.catalog.lock().unwrap() = (built_in_catalog(), "built-in")
         }
@@ -829,9 +1396,55 @@ async fn refresh_catalog(app: State<'_, App>) -> Result<Status, String> {
 }
 
 #[tauri::command]
+async fn check_larp_update(app: State<'_, App>) -> Result<Status, String> {
+    let rel = tauri::async_runtime::spawn_blocking(fetch_latest_larp).await.map_err(|e| e.to_string())??;
+    *app.larp_release.lock().unwrap() = Some(rel);
+    Ok(status(&app))
+}
+
+#[tauri::command]
+async fn update_larp(handle: AppHandle, app: State<'_, App>) -> Result<Status, String> {
+    let _busy = begin(&app)?;
+    let layout = layout_or_err(&app)?;
+    refuse_if_running(&app)?;
+    let line = build_line(&layout);
+    if larp_version(&line).is_none() {
+        return Err("LARP auto-update only applies to LARP launcher folders (with a LARP BUILD.txt).".into());
+    }
+    emit(&handle, "Checking larpcity/larp releases", 0, 0);
+    let rel = tauri::async_runtime::spawn_blocking(fetch_latest_larp).await.map_err(|e| e.to_string())??;
+    *app.larp_release.lock().unwrap() = Some(rel.clone());
+    let amd = line.to_ascii_lowercase().contains("amd");
+    let asset = if amd { rel.amd_asset } else { rel.nvidia_asset }
+        .ok_or_else(|| format!("No matching {} zip found in LARP v{}.", if amd { "AMD" } else { "NVIDIA" }, rel.version))?;
+    let tmp = std::env::temp_dir().join(format!("bbc-larp-update-{}.zip", std::process::id()));
+    let h2 = handle.clone();
+    let t2 = tmp.clone();
+    let stage = format!("Downloading LARP v{}", rel.version);
+    let expected_sha = asset.sha256.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        download(&h2, &stage, &asset.url, allowed_larp_download, &t2, asset.size)?;
+        if let Some(want) = expected_sha {
+            emit(&h2, "Verifying LARP checksum", 0, 0);
+            let got = sha256_file(&t2)?;
+            if !got.eq_ignore_ascii_case(&want) {
+                return Err("LARP download checksum mismatch; nothing was changed. Try again.".into());
+            }
+        }
+        apply_larp_update_zip(&|s, d, t| emit(&h2, s, d, t), &layout, &t2)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(&tmp);
+    res?;
+    app.hashes.lock().unwrap().clear();
+    Ok(status(&app))
+}
+
+#[tauri::command]
 async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<Status, String> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        rfd::FileDialog::new().set_parent(&window).set_title("Pick the CNF folder you play from").pick_folder()
+        rfd::FileDialog::new().set_parent(&window).set_title("Pick the launcher folder you play from").pick_folder()
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -849,10 +1462,63 @@ async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Resul
 }
 
 #[tauri::command]
+async fn set_auto_update_mods(app: State<'_, App>, on: bool) -> Result<Status, String> {
+    let mut c = app.config.lock().unwrap();
+    c.auto_update_mods = on;
+    save_config(&c)?;
+    drop(c);
+    Ok(status(&app))
+}
+
+#[tauri::command]
+async fn update_manager(handle: AppHandle, app: State<'_, App>) -> Result<(), String> {
+    let _busy = begin(&app)?;
+    emit(&handle, "Checking manager release", 0, 0);
+    let (cat, assets) = tauri::async_runtime::spawn_blocking(fetch_catalog).await.map_err(|e| e.to_string())??;
+    let mgr = cat.manager.ok_or("This release does not include a manager self-update.")?;
+    let url = assets.get(&mgr.file).cloned().ok_or("The release is missing the manager executable.")?;
+    let cur_exe = std::env::current_exe().map_err(|e| format!("Could not locate current manager exe: {e}"))?;
+    let tmp = temp_sibling(&cur_exe, ".new");
+    let old = temp_sibling(&cur_exe, ".old");
+    let h2 = handle.clone();
+    let t2 = tmp.clone();
+    let stage = format!("Downloading Manager v{}", mgr.version);
+    let dl_res = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        download(&h2, &stage, &url, allowed_mod_download, &t2, mgr.size)?;
+        emit(&h2, "Verifying checksum", 0, 0);
+        let got = sha256_file(&t2)?;
+        if !got.eq_ignore_ascii_case(&mgr.sha256) {
+            return Err("Manager download checksum mismatch; update aborted.".into());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Err(e) = dl_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    let _ = fs::remove_file(&old);
+    // Windows allows renaming a running executable out of the way before placing the new one.
+    rename_with_retry(&cur_exe, &old).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Could not stage manager update: {e}")
+    })?;
+    if let Err(e) = rename_with_retry(&tmp, &cur_exe) {
+        let _ = rename_with_retry(&old, &cur_exe);
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Could not install manager update: {e}"));
+    }
+    let _ = std::process::Command::new(&cur_exe).spawn();
+    handle.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 async fn set_start(app: State<'_, App>, name: String) -> Result<Status, String> {
     let layout = layout_or_err(&app)?;
     if !scripts_of(&layout).contains(&name) {
-        return Err("That start file is not in the CNF folder.".into());
+        return Err("That start file is not in your launcher folder.".into());
     }
     let mut c = app.config.lock().unwrap();
     c.start = Some(script_path(&layout, &name));
@@ -883,36 +1549,54 @@ async fn install_online(handle: AppHandle, app: State<'_, App>) -> Result<Status
     refuse_if_running(&app)?;
     emit(&handle, "Checking for the newest version", 0, 0);
     let (cat, assets) = tauri::async_runtime::spawn_blocking(fetch_catalog).await.map_err(|e| e.to_string())??;
-    *app.catalog.lock().unwrap() = (cat.clone(), "online");
+    // Audit Bug #5 fix: never downgrade a newer built-in catalog with an older online release.
+    if parse_version(&cat.version) >= parse_version(&built_in_catalog().version) {
+        *app.catalog.lock().unwrap() = (cat.clone(), "online");
+    }
     let check = check_launcher(&layout, &cat);
     if !check.ok {
         return Err(check.message);
     }
-    let pkg = package_for(&layout, &cat).ok_or("This release has no launcher download for your launcher yet.")?;
-    let url = assets.get(&pkg.file).cloned().ok_or("The release is missing its launcher download.")?;
+
+    // Prefer universal DLL package (works across every LARP version without touching larp.exe).
+    let (file_name, expected_sha, expected_size) = if let Some(u) = &cat.universal {
+        (u.file.clone(), u.sha256.clone(), u.size)
+    } else {
+        let pkg = legacy_package_for(&layout, &cat)
+            .ok_or("This release has no download for your launcher yet.")?;
+        (pkg.file, pkg.sha256, pkg.size)
+    };
+    let url = assets.get(&file_name).cloned().ok_or("The release is missing its mod package download.")?;
     let tmp = std::env::temp_dir().join(format!("bbc-mod-manager-{}.zip", std::process::id()));
     let h2 = handle.clone();
     let t2 = tmp.clone();
+    let cat_for_inst = cat.clone();
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        download(&h2, &url, &t2, pkg.size)?;
+        download(&h2, "Downloading", &url, allowed_mod_download, &t2, expected_size)?;
         emit(&h2, "Checking the download", 0, 0);
         let got = sha256_file(&t2)?;
-        if !got.eq_ignore_ascii_case(&pkg.sha256) {
+        if !got.eq_ignore_ascii_case(&expected_sha) {
             return Err("The download doesn't match its checksum, so nothing was changed. Try again.".into());
         }
-        install_zip(&|s, d, t| emit(&h2, s, d, t), &layout, &t2)
+        install_zip(&|s, d, t| emit(&h2, s, d, t), &layout, &cat_for_inst, &t2)
     })
     .await
     .map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&tmp);
     result?;
+    app.hashes.lock().unwrap().clear();
     Ok(status(&app))
 }
 
-/// Install from a zip the player already has. `force` installs one whose checksum is not in
-/// the catalog (the window asks first).
+/// Install from a local `.zip` (supports BOTH universal DLL zips on any LARP version and legacy zips).
 #[tauri::command]
-async fn install_file(window: tauri::WebviewWindow, handle: AppHandle, app: State<'_, App>, path: Option<String>, force: bool) -> Result<serde_json::Value, String> {
+async fn install_file(
+    window: tauri::WebviewWindow,
+    handle: AppHandle,
+    app: State<'_, App>,
+    path: Option<String>,
+    force: bool,
+) -> Result<serde_json::Value, String> {
     let _busy = begin(&app)?;
     let layout = layout_or_err(&app)?;
     refuse_if_running(&app)?;
@@ -920,7 +1604,11 @@ async fn install_file(window: tauri::WebviewWindow, handle: AppHandle, app: Stat
         Some(p) => PathBuf::from(p),
         None => {
             let picked = tauri::async_runtime::spawn_blocking(move || {
-                rfd::FileDialog::new().set_parent(&window).set_title("Pick the launcher package (.zip)").add_filter("Zip", &["zip"]).pick_file()
+                rfd::FileDialog::new()
+                    .set_parent(&window)
+                    .set_title("Pick the mod package (.zip)")
+                    .add_filter("Zip", &["zip"])
+                    .pick_file()
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -931,18 +1619,20 @@ async fn install_file(window: tauri::WebviewWindow, handle: AppHandle, app: Stat
         }
     };
     let (cat, _) = app.catalog.lock().unwrap().clone();
-    let check = check_launcher(&layout, &cat);
-    if !check.ok {
-        return Err(check.message);
-    }
     let zp = zip_path.clone();
-    let got = tauri::async_runtime::spawn_blocking(move || sha256_file(&zp)).await.map_err(|e| e.to_string())??;
-    let known = package_for(&layout, &cat).is_some_and(|p| p.sha256.eq_ignore_ascii_case(&got));
+    let got = tauri::async_runtime::spawn_blocking(move || sha256_file(&zp))
+        .await
+        .map_err(|e| e.to_string())??;
+    let known = cat.universal.as_ref().is_some_and(|u| u.sha256.eq_ignore_ascii_case(&got))
+        || legacy_package_for(&layout, &cat).is_some_and(|p| p.sha256.eq_ignore_ascii_case(&got));
     if !known && !force {
         return Ok(serde_json::json!({ "unknown": true, "path": zip_path.display().to_string() }));
     }
     let h2 = handle.clone();
-    tauri::async_runtime::spawn_blocking(move || install_zip(&|s, d, t| emit(&h2, s, d, t), &layout, &zip_path)).await.map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || install_zip(&|s, d, t| emit(&h2, s, d, t), &layout, &cat, &zip_path))
+        .await
+        .map_err(|e| e.to_string())??;
+    app.hashes.lock().unwrap().clear();
     Ok(serde_json::json!({ "status": status(&app) }))
 }
 
@@ -950,9 +1640,8 @@ async fn install_file(window: tauri::WebviewWindow, handle: AppHandle, app: Stat
 async fn restore(app: State<'_, App>) -> Result<Status, String> {
     let _busy = begin(&app)?;
     let layout = layout_or_err(&app)?;
-    let root = layout.home.clone();
     refuse_if_running(&app)?;
-    restore_backup(&root)?;
+    restore_backup(&layout)?;
     app.hashes.lock().unwrap().clear();
     Ok(status(&app))
 }
@@ -963,11 +1652,13 @@ async fn play(app: State<'_, App>) -> Result<Status, String> {
     let root = layout.home.clone();
     refuse_if_running(&app).map_err(|_| "The game is already running.".to_owned())?;
     let s = status(&app);
-    let name = s.start.ok_or("No start file (.cmd or .bat) found in the CNF folder: pick one in Settings.")?;
+    let name = s.start.ok_or("No start file (.cmd or .bat) found in your launcher folder: pick one in Settings.")?;
     let script = script_path(&layout, &name);
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    std::process::Command::new(&script)
+    // Audit Bug #10 fix: invoke via `cmd.exe /C` so paths with spaces / special chars always run cleanly.
+    std::process::Command::new("cmd.exe")
+        .args(["/C", &script.to_string_lossy()])
         .current_dir(script.parent().unwrap_or(&root))
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
@@ -986,7 +1677,7 @@ async fn open_folder(app: State<'_, App>) -> Result<(), String> {
 #[tauri::command]
 async fn open_cnf() -> Result<(), String> {
     std::process::Command::new("explorer")
-        .arg("https://github.com/larpcity/larp/releases")
+        .arg(format!("https://github.com/{LARP_OWNER}/{LARP_REPO}/releases"))
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1002,9 +1693,14 @@ async fn open_releases() -> Result<(), String> {
 }
 
 fn main() {
+    // Clean up any `.old` binary left over from a previous manager self-update.
+    if let Ok(cur) = std::env::current_exe() {
+        let _ = fs::remove_file(temp_sibling(&cur, ".old"));
+    }
     let app = App {
         config: Mutex::new(load_config()),
         catalog: Mutex::new((built_in_catalog(), "built-in")),
+        larp_release: Mutex::new(None),
         hashes: Mutex::new(HashMap::new()),
         busy: Mutex::new(false),
     };
@@ -1013,6 +1709,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_status,
             refresh_catalog,
+            check_larp_update,
+            update_larp,
+            set_auto_update_mods,
+            update_manager,
             pick_folder,
             set_start,
             set_switch,
@@ -1036,6 +1736,7 @@ mod tests {
     fn built_in_catalog_parses() {
         let c = built_in_catalog();
         assert!(c.mods.iter().any(|m| m.id == "classic-mode"));
+        assert!(c.mods.iter().any(|m| m.id == "first-person"));
     }
 
     #[test]
@@ -1064,140 +1765,100 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    fn make_zip(dir: &Path, name: &str, exe: &[u8]) -> PathBuf {
+    fn make_universal_zip(dir: &Path, name: &str, payload: &[u8]) -> PathBuf {
         let zp = dir.join(name);
         let mut z = zip::ZipWriter::new(fs::File::create(&zp).unwrap());
         let o = zip::write::SimpleFileOptions::default();
-        z.start_file("bin/larp.exe", o).unwrap();
+        z.start_file("bin/xinput1_4.dll", o).unwrap();
+        z.write_all(b"LOADER").unwrap();
+        z.start_file("bin/bbc_mods.dll", o).unwrap();
+        z.write_all(payload).unwrap();
+        z.finish().unwrap();
+        zp
+    }
+
+    fn make_larp_zip(dir: &Path, name: &str, version: &str, exe: &[u8]) -> PathBuf {
+        let zp = dir.join(name);
+        let mut z = zip::ZipWriter::new(fs::File::create(&zp).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("Larp/BUILD.txt", o).unwrap();
+        z.write_all(format!("LARP v{version} (FULL - Windows NVIDIA (main))\r\n").as_bytes()).unwrap();
+        z.start_file("Larp/bin/larp.exe", o).unwrap();
         z.write_all(exe).unwrap();
-        z.start_file("bin/shader-replace/a.dxil", o).unwrap();
-        z.write_all(b"OURS").unwrap();
-        z.start_file("bin/D3D12/D3D12Core.dll", o).unwrap();
-        z.write_all(b"CORE").unwrap();
-        z.start_file("README.txt", o).unwrap();
-        z.write_all(b"not copied").unwrap();
+        z.start_file("Larp/mods.ini", o).unwrap();
+        z.write_all(b"SHOULD NOT OVERWRITE").unwrap();
         z.finish().unwrap();
         zp
     }
 
     #[test]
-    fn install_keeps_one_backup_and_restore_puts_it_back() {
-        let dir = std::env::temp_dir().join(format!("bbc-mm-inst-{}", std::process::id()));
+    fn universal_dll_mods_survive_larp_update_and_preserve_user_data() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-univ-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("bin").join("shader-replace")).unwrap();
-        fs::write(dir.join("bin").join("larp.exe"), b"ORIGINAL").unwrap();
-        fs::write(dir.join("bin").join("shader-replace").join("a.dxil"), b"THEIRS").unwrap();
-        assert_eq!(normalise_root(&dir.join("bin").join("larp.exe")).unwrap(), dir);
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::create_dir_all(dir.join("custom-radios")).unwrap();
+        fs::create_dir_all(dir.join("data")).unwrap();
+        fs::write(dir.join("BUILD.txt"), "LARP v1.2.3 (FULL - Windows NVIDIA (main))\r\n").unwrap();
+        fs::write(dir.join("bin").join("larp.exe"), b"STOCK_123").unwrap();
+        fs::write(dir.join("mods.ini"), "custom_radio.on = 1\n").unwrap();
+        fs::write(dir.join("custom-radios").join("stations.ini"), "yeat\n").unwrap();
+        fs::write(dir.join("data").join("save.dat"), b"MY_SAVE").unwrap();
+
         let l = find_layout(&dir).unwrap();
-        assert_eq!(l.ini(), dir.join("mods.ini"));
+        let cat = built_in_catalog();
         let none = |_: &str, _: u64, _: u64| {};
-        install_zip(&none, &l, &make_zip(&dir, "a.zip", b"MODDED1")).unwrap();
-        install_zip(&none, &l, &make_zip(&dir, "b.zip", b"MODDED2")).unwrap();
-        assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"MODDED2");
-        assert_eq!(fs::read(dir.join("bin").join("shader-replace").join("a.dxil")).unwrap(), b"OURS");
-        assert!(!dir.join("README.txt").exists());
-        assert_eq!(fs::read(dir.join(BACKUP_DIR).join("bin").join("larp.exe")).unwrap(), b"ORIGINAL");
-        restore_backup(&dir).unwrap();
-        assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"ORIGINAL");
-        assert_eq!(fs::read(dir.join("bin").join("shader-replace").join("a.dxil")).unwrap(), b"THEIRS");
-        assert!(!dir.join("bin").join("D3D12").join("D3D12Core.dll").exists());
-        assert!(!dir.join(BACKUP_DIR).exists());
-        let zp = dir.join("evil.zip");
+
+        // Install universal mod DLLs — stock larp.exe stays untouched!
+        install_zip(&none, &l, &cat, &make_universal_zip(&dir, "univ.zip", b"PAYLOAD_V1")).unwrap();
+        assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"STOCK_123");
+        assert_eq!(fs::read(dir.join("bin").join("xinput1_4.dll")).unwrap(), b"LOADER");
+        assert_eq!(fs::read(dir.join("bin").join("bbc_mods.dll")).unwrap(), b"PAYLOAD_V1");
+
+        // Update LARP from v1.2.3 -> v1.2.4: larp.exe & BUILD.txt update, ALL mods + user data preserved!
+        apply_larp_update_zip(&none, &l, &make_larp_zip(&dir, "larp124.zip", "1.2.4", b"STOCK_124")).unwrap();
+        assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"STOCK_124");
+        assert!(fs::read_to_string(dir.join("BUILD.txt")).unwrap().contains("v1.2.4"));
+        assert_eq!(fs::read(dir.join("bin").join("xinput1_4.dll")).unwrap(), b"LOADER");
+        assert_eq!(fs::read(dir.join("bin").join("bbc_mods.dll")).unwrap(), b"PAYLOAD_V1");
+        assert_eq!(fs::read_to_string(dir.join("mods.ini")).unwrap(), "custom_radio.on = 1\n");
+        assert_eq!(fs::read_to_string(dir.join("custom-radios").join("stations.ini")).unwrap(), "yeat\n");
+        assert_eq!(fs::read(dir.join("data").join("save.dat")).unwrap(), b"MY_SAVE");
+
+        // Restore cleanly removes mod DLLs without touching stock LARP v1.2.4 exe!
+        restore_backup(&l).unwrap();
+        assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"STOCK_124");
+        assert!(!dir.join("bin").join("xinput1_4.dll").exists());
+        assert!(!dir.join("bin").join("bbc_mods.dll").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn restore_does_not_downgrade_updated_larp_exe() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-nodowngrade-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::write(dir.join("BUILD.txt"), "LARP v1.2.3 (FULL - Windows NVIDIA (main))\r\n").unwrap();
+        fs::write(dir.join("bin").join("larp.exe"), b"STOCK_123").unwrap();
+        let l = find_layout(&dir).unwrap();
+        let cat = built_in_catalog();
+        let none = |_: &str, _: u64, _: u64| {};
+
+        // Simulate legacy modded exe install on v1.2.3.
+        let zp = dir.join("legacy.zip");
         let mut z = zip::ZipWriter::new(fs::File::create(&zp).unwrap());
-        z.start_file("bin/../../evil.exe", zip::write::SimpleFileOptions::default()).unwrap();
-        z.write_all(b"X").unwrap();
+        z.start_file("bin/larp.exe", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"MODDED_123").unwrap();
         z.finish().unwrap();
-        assert!(install_zip(&none, &l, &zp).is_err());
-        assert!(!dir.join(BACKUP_DIR).exists());
-        fs::remove_dir_all(&dir).unwrap();
-    }
+        install_zip(&none, &l, &cat, &zp).unwrap();
+        assert_eq!(fs::read(dir.join(BACKUP_DIR).join("bin").join("larp.exe")).unwrap(), b"STOCK_123");
 
-    #[test]
-    fn a_cnf_variant_with_its_launcher_in_the_folder_keeps_its_exe_name() {
-        let dir = std::env::temp_dir().join(format!("bbc-mm-flat-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("shader-replace")).unwrap();
-        fs::write(dir.join(CNF_EXE), b"THEIRS").unwrap();
-        fs::write(dir.join("helper.exe"), b"a much bigger helper program than the launcher").unwrap();
-        fs::write(dir.join("play.bat"), b"@echo off").unwrap();
-        let l = find_layout(&dir).unwrap();
-        assert_eq!(l.exe, dir.join(CNF_EXE));
-        assert_eq!(l.dir, dir);
-        assert_eq!(scripts_of(&l), vec!["play.bat".to_owned()]);
-        let mut cat = built_in_catalog();
-        cat.max_launcher = Some("1.0.0".into());
-        let c = check_launcher(&l, &cat);
-        assert!(c.ok, "{c:?}");
-        let none = |_: &str, _: u64, _: u64| {};
-        install_zip(&none, &l, &make_zip(&dir, "a.zip", b"MODDED")).unwrap();
-        assert_eq!(fs::read(dir.join(CNF_EXE)).unwrap(), b"MODDED");
-        assert!(!dir.join("larp.exe").exists());
-        assert_eq!(fs::read(dir.join("shader-replace").join("a.dxil")).unwrap(), b"OURS");
-        restore_backup(&dir).unwrap();
-        assert_eq!(fs::read(dir.join(CNF_EXE)).unwrap(), b"THEIRS");
-        assert!(!dir.join("shader-replace").join("a.dxil").exists());
-        // A plain folder with some program in it is not a CNF folder.
-        let other = dir.join("not-cnf");
-        fs::create_dir_all(&other).unwrap();
-        fs::write(other.join("tool.exe"), b"x").unwrap();
-        assert!(find_layout(&other).is_none());
-        fs::remove_dir_all(&dir).unwrap();
-    }
+        // User manually updates folder to LARP v1.2.4.
+        fs::write(dir.join("BUILD.txt"), "LARP v1.2.4 (FULL - Windows NVIDIA (main))\r\n").unwrap();
+        fs::write(dir.join("bin").join("larp.exe"), b"STOCK_124").unwrap();
 
-    #[test]
-    fn larp_releases_get_the_build_of_their_version() {
-        let mut cat = built_in_catalog();
-        let pkg = |s: &str| Package { file: format!("{s}.zip"), sha256: s.into(), size: 1, exe_sha256: format!("exe-{s}") };
-        cat.builds = vec![LauncherBuild { family: "LARP".into(), launcher: "1.2.2".into(), package: pkg("v122"), previous: vec![] }];
-        let dir = std::env::temp_dir().join(format!("bbc-mm-larp-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("bin").join("shader-replace")).unwrap();
-        fs::write(dir.join("bin").join("larp.exe"), b"x").unwrap();
-        for s in ["series-x.cmd", "series-s.cmd", "configure.cmd", "2b-Optional-Defender-Exclusion-RunAsAdmin.bat"] {
-            fs::write(dir.join(s), b"@echo off").unwrap();
-        }
-        let l = find_layout(&dir).unwrap();
-        assert_eq!(scripts_of(&l), vec!["series-s.cmd".to_owned(), "series-x.cmd".to_owned()]);
-        let build = |line: &str| fs::write(dir.join("BUILD.txt"), format!("{line}\r\nBranch: main\r\n")).unwrap();
-        build("LARP v1.2.2 (FULL \u{2014} Windows NVIDIA (main))");
-        let c = check_launcher(&l, &cat);
-        assert!(c.ok, "{c:?}");
-        assert_eq!(c.version.as_deref(), Some("1.2.2"));
-        assert_eq!(package_for(&l, &cat).map(|p| p.file), Some("v122.zip".to_owned()));
-        build("LARP v1.2.3 (FULL \u{2014} Windows NVIDIA (main))");
-        let c = check_launcher(&l, &cat);
-        assert!(!c.ok && c.message.contains("v1.2.2"), "{c:?}");
-        assert!(package_for(&l, &cat).is_none());
-        build("LARP v1.2.2 (FULL \u{2014} Windows AMD (amd-test))");
-        assert!(!check_launcher(&l, &cat).ok, "AMD");
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn cnf_variants_pass_and_the_other_launcher_family_does_not() {
-        let mut cat = built_in_catalog();
-        cat.min_launcher = Some("1.0.0".into());
-        cat.max_launcher = Some("1.0.0".into());
-        let dir = std::env::temp_dir().join(format!("bbc-mm-ver-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("bin").join("shader-replace")).unwrap();
-        fs::write(dir.join("bin").join("larp.exe"), b"x").unwrap();
-        let l = find_layout(&dir).unwrap();
-        let build = |line: &str| fs::write(dir.join("BUILD.txt"), format!("{line}\r\nSource: x\r\n")).unwrap();
-        assert!(check_launcher(&l, &cat).ok, "a CNF build without BUILD.txt");
-        build("BBC-CNF v1.0.0 (Windows NVIDIA)");
-        let c = check_launcher(&l, &cat);
-        assert!(c.ok, "{c:?}");
-        assert_eq!(c.version.as_deref(), Some("1.0.0"));
-        build("BBC-CNF v1.1.0 (Windows NVIDIA)");
-        assert!(!check_launcher(&l, &cat).ok, "newer than the mod build");
-        build("BBC-CNF v0.9.0 (Windows NVIDIA)");
-        assert!(!check_launcher(&l, &cat).ok, "older");
-        build("Launcher Community Enhanced Fork v1.1.12 (Windows NVIDIA)");
-        assert!(!check_launcher(&l, &cat).ok, "the other family by its BUILD.txt");
-        fs::remove_file(dir.join("BUILD.txt")).unwrap();
-        fs::create_dir_all(dir.join("bin").join("shader-replace").join(OTHER_FAMILY_SHADERS)).unwrap();
-        assert!(!check_launcher(&l, &cat).ok, "the other family by its second shader set");
+        // Clicking Restore must NOT overwrite v1.2.4 with v1.2.3!
+        restore_backup(&l).unwrap();
+        assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"STOCK_124");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

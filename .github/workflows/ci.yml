@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build loader
+        run: cargo build --manifest-path loader/Cargo.toml
+      - name: Test payload
+        run: cargo test --lib --manifest-path payload/Cargo.toml
+      - name: Test manager
+        run: cargo test --manifest-path manager/Cargo.toml

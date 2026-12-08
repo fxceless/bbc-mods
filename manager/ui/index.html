@@ -73,9 +73,13 @@
           <div class="body">
             <h2>Your launcher folder</h2>
             <p class="path" id="root-path">Not picked yet</p>
-            <p class="hint">The folder you play from: LARP's or BBC-CNF's (with a <b>bin</b> folder holding <b>larp.exe</b>) or another CNF build's (with its launcher <b>.exe</b> and a <b>shader-replace</b> folder). No launcher yet? <button class="link" id="btn-getcnf2">Get LARP</button></p>
+            <p class="state" id="larp-state" hidden></p>
+            <p class="hint">The folder you play from: LARP (with a <b>bin</b> folder holding <b>larp.exe</b>) or BBC-CNF. No launcher yet? <button class="link" id="btn-getcnf2">Get LARP</button></p>
           </div>
-          <button class="btn row-btn" id="btn-pick">Browse</button>
+          <div class="step-btns">
+            <button class="btn row-btn" id="btn-update-larp" hidden>Update LARP</button>
+            <button class="btn row-btn" id="btn-pick">Browse</button>
+          </div>
         </div>
         <div class="step" id="step2">
           <div class="num">2</div>
@@ -100,8 +104,8 @@
         <div class="step danger" id="step4">
           <div class="num">&#x21ba;</div>
           <div class="body">
-            <h2>Put the original back</h2>
-            <p class="hint">Restores the launcher files that were there before mod support was installed. Your mod choices in mods.ini stay.</p>
+            <h2>Remove mod support</h2>
+            <p class="hint">Removes installed mod DLLs (or restores backed-up launcher files). Your mod choices in mods.ini and custom-radios stay untouched.</p>
           </div>
           <button class="btn row-btn" id="btn-restore">Restore</button>
         </div>

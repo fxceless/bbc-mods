@@ -1,0 +1,110 @@
+name: Release BBC Mods
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 0.5.0)"
+        required: true
+        default: "0.5.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Determine release version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $v = "${{ inputs.version }}".TrimStart("v")
+          } else {
+            $v = "${{ github.ref_name }}".TrimStart("v")
+          }
+          $mgrToml = Get-Content "manager/Cargo.toml" -Raw
+          $mgrVer = if ($mgrToml -match '(?m)^version\s*=\s*"([^"]+)"') { $Matches[1] } else { "0.2.0" }
+          echo "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          echo "tag=v$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          echo "manager_version=$mgrVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build universal loader (xinput1_4.dll)
+        shell: pwsh
+        run: cargo build --release --manifest-path loader/Cargo.toml
+
+      - name: Test & build universal mod payload (bbc_mods.dll)
+        shell: pwsh
+        run: |
+          cargo test --lib --manifest-path payload/Cargo.toml
+          cargo build --release --manifest-path payload/Cargo.toml
+
+      - name: Test & build BBC Mod Manager
+        shell: pwsh
+        run: |
+          cargo test --manifest-path manager/Cargo.toml
+          cargo build --release --manifest-path manager/Cargo.toml
+
+      - name: Package universal release & catalog.json
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "manager/target/release/bbc-mod-manager.exe" "dist/BBC-Mod-Manager.exe"
+          python tools/make-release.py `
+            --universal `
+            --loader "loader/target/release/xinput1_4.dll" `
+            --payload "payload/target/release/bbc_mods.dll" `
+            --manager "dist/BBC-Mod-Manager.exe" `
+            --manager-version "${{ steps.ver.outputs.manager_version }}" `
+            --version "${{ steps.ver.outputs.version }}" `
+            --out dist
+
+      - name: Rebuild BBC Mod Manager with updated built-in catalog.json
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path manager/Cargo.toml
+          Copy-Item -Force "manager/target/release/bbc-mod-manager.exe" "dist/BBC-Mod-Manager.exe"
+          python tools/make-release.py `
+            --universal `
+            --loader "loader/target/release/xinput1_4.dll" `
+            --payload "payload/target/release/bbc_mods.dll" `
+            --manager "dist/BBC-Mod-Manager.exe" `
+            --manager-version "${{ steps.ver.outputs.manager_version }}" `
+            --version "${{ steps.ver.outputs.version }}" `
+            --out dist
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $ver = "${{ steps.ver.outputs.version }}"
+          $zip = "dist/bbc-mods-universal-$ver.zip"
+          $notes = @"
+          ## BBC Mods $tag (Universal DLL + Mod Manager v${{ steps.ver.outputs.manager_version }})
+
+          - **Universal DLL Loader (`xinput1_4.dll` + `bbc_mods.dll`)**: Works on any unmodified stock LARP release (v1.2.2, v1.2.3, v1.2.4, v1.2.5+, NVIDIA & AMD) without replacing `larp.exe`. Mods stay intact when updating LARP.
+          - **BBC Mod Manager v${{ steps.ver.outputs.manager_version }}**:
+            - 1-click **Update LARP** directly from `larpcity/larp` while preserving mods, `mods.ini`, `custom-radios\`, saves, and shader cache.
+            - Automatic mod updates from `fxceless/bbc-mods` on launch + 1-click Mod Manager self-update.
+          - **Included Mods**: Mod Settings, Classic Mode, and First Person.
+          "@
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/catalog.json $zip dist/BBC-Mod-Manager.exe --clobber
+          } else {
+            gh release create $tag dist/catalog.json $zip dist/BBC-Mod-Manager.exe `
+              --title "BBC Mods $tag (Universal + Mod Manager)" `
+              --notes $notes
+          }

@@ -113,8 +113,9 @@ function render() {
 function renderChip() {
   const c = $("chip");
   c.replaceChildren();
-  if (!S.root) { c.className = "chip bad"; c.append("launcher folder not picked"); return; }
-  if (S.installed && S.up_to_date) { c.className = "chip ok"; c.append("Mod support ", el("b", null, "v" + S.installed)); return; }
+  if (!S.root) { c.className = "chip bad"; c.append("Launcher folder not picked"); return; }
+  const modeTag = S.install_mode === "universal" ? " (Universal)" : "";
+  if (S.installed && S.up_to_date) { c.className = "chip ok"; c.append("Mod support ", el("b", null, "v" + S.installed + modeTag)); return; }
   if (S.installed) { c.className = "chip warn"; c.append("Update ready ", el("b", null, "v" + S.catalog.version)); return; }
   c.className = "chip bad"; c.append("Mod support not installed");
 }
@@ -214,32 +215,59 @@ function renderInstall() {
   $("root-path").textContent = S.root || "Not picked yet";
   $("step1").classList.toggle("done", !!S.root);
   $("btn-pick").textContent = S.root ? "Change" : "Browse";
+  const ls = $("larp-state");
+  const ubtn = $("btn-update-larp");
+  if (S.larp_update) {
+    ls.hidden = false;
+    if (S.larp_update.available) {
+      ls.textContent = `LARP v${S.larp_update.current} installed — v${S.larp_update.latest} is out (updates LARP while keeping your mods, custom radios & saves).`;
+      ls.className = "state warn";
+      ubtn.hidden = false;
+      ubtn.textContent = `Update to v${S.larp_update.latest}`;
+      ubtn.disabled = busy || S.running || !S.larp_update.asset_name;
+    } else {
+      ls.textContent = `LARP v${S.larp_update.current} — up to date with larpcity/larp.`;
+      ls.className = "state ok";
+      ubtn.hidden = true;
+    }
+  } else {
+    ls.hidden = true;
+    ubtn.hidden = true;
+  }
   // Step 2
   const st = $("install-state");
   let btn = "Install";
   const blocked = S.launcher && !S.launcher.ok;
+  const modeLabel = S.install_mode === "universal" ? " (Universal DLL — survives LARP updates)" : "";
   if (!S.root) { st.textContent = "Pick your launcher folder first."; st.className = "state"; }
   else if (blocked && !S.installed) { st.textContent = S.launcher.message; st.className = "state bad"; }
-  else if (S.installed && S.up_to_date) { st.textContent = `Installed: v${S.installed}. You're all set.`; st.className = "state ok"; btn = "Reinstall"; }
-  else if (S.installed) { st.textContent = `v${S.installed} installed. v${S.catalog.version} is out.`; st.className = "state warn"; btn = "Update"; }
-  else if (S.backup) { st.textContent = "Not installed: the launcher exe in place is not one of ours (changed by another install?)."; st.className = "state warn"; }
+  else if (S.installed && S.up_to_date) { st.textContent = `Installed: v${S.installed}${modeLabel}. You're all set.`; st.className = "state ok"; btn = "Reinstall"; }
+  else if (S.installed === "mismatch") { st.textContent = "Installed mod exe does not match this LARP version. Update or install universal mod support."; st.className = "state warn"; btn = "Update"; }
+  else if (S.installed) { st.textContent = `v${S.installed}${modeLabel} installed. v${S.catalog.version} is out.`; st.className = "state warn"; btn = "Update"; }
+  else if (S.backup) { st.textContent = "Not installed: the launcher exe in place is stock (or changed by a LARP update)."; st.className = "state warn"; }
   else { st.textContent = "Not installed."; st.className = "state"; }
   $("step2").classList.toggle("done", !!S.installed);
   $("btn-install").textContent = btn;
   $("btn-install").disabled = !S.root || busy || S.running || blocked;
-  $("btn-zip").disabled = !S.root || busy || S.running || blocked;
+  // Local .zip install stays available whenever a valid folder is picked (so universal DLL zips always work).
+  $("btn-zip").disabled = !S.root || busy || S.running;
   const found = S.launcher && S.launcher.ok ? S.launcher.message + " " : "";
   $("btn-getcnf").hidden = !blocked;
-  $("install-hint").textContent = `${found}Made for ${S.catalog.base}. Before anything changes, your original files are copied to the bbc-backup folder, so you can put them back any time.`;
+  const baseDesc = S.launcher && S.launcher.universal
+    ? "Universal mode leaves bin\\larp.exe untouched so LARP updates never break your mods."
+    : S.launcher && S.launcher.family === "LARP"
+      ? `Works with LARP v${S.launcher.version || ""}. Original files are backed up in bbc-backup first.`
+      : `Made for ${S.catalog.base}. Original files are backed up in bbc-backup first.`;
+  $("install-hint").textContent = `${found}${baseDesc}`;
   // Step 3/4
   $("step3").classList.toggle("done", !!S.installed && Object.values(S.switches).some(Boolean));
   $("btn-restore").disabled = !S.backup || busy || S.running;
 
   const steps = [
-    { el: $("step1"), btn: $("btn-pick"), help: "Show the manager the launcher folder you play from." },
-    { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || "Puts your launcher (same version) with every mod inside (all switched off) in place of your launcher, with its own shader files. Your files are backed up first. About 1 minute." },
+    { el: $("step1"), btn: ubtn.hidden ? $("btn-pick") : ubtn, help: ubtn.hidden ? "Show the manager the launcher folder you play from." : "Updates LARP directly from larpcity/larp while keeping mods, mods.ini, custom radios, saves and shader cache intact." },
+    { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || "Installs mod support into your launcher folder. Universal mode works across all LARP updates without touching larp.exe." },
     { el: $("step3"), btn: $("btn-gomods"), help: "Pick which mods are on." },
-    { el: $("step4"), btn: $("btn-restore"), help: "Puts your original launcher files back." },
+    { el: $("step4"), btn: $("btn-restore"), help: "Removes mod DLLs or restores backed-up original launcher files." },
   ];
   steps.forEach((s, i) => {
     s.el.onmouseenter = () => { n.idx[0] = i; applyFocus(); };
@@ -253,8 +281,8 @@ function blockedHelp() {
 
 const SETTINGS_ROWS = [
   { name: "Start the game with", help: "Which of your start files the Play button uses." },
-  { name: "launcher folder", help: "The launcher folder you play from (LARP or BBC-CNF). Mod choices are saved in mods.ini there." },
-  { name: "Updates", help: "Where the mod list comes from, and checking for a newer release." },
+  { name: "Launcher folder", help: "The launcher folder you play from (LARP or BBC-CNF). Mod choices are saved in mods.ini there." },
+  { name: "Updates", help: "Check for newer mod packages and newer upstream LARP releases from github.com/larpcity/larp." },
   { name: "About", help: "What this program does and doesn't do." },
 ];
 
@@ -311,13 +339,25 @@ function renderSettings() {
     addButton(box, S.root ? "Change" : "Browse", pickFolder, "Pick a different launcher folder.");
     d.append(box);
   } else if (n.idx[0] === 2) {
-    const kv = el("div", "kv"); kv.append(el("b", null, "Mod list"), el("span", null, S.catalog_source === "online" ? "Online: newest release" : "Built in (not checked online yet)"));
-    const kv2 = el("div", "kv"); kv2.append(el("b", null, "Newest version"), el("span", null, "v" + S.catalog.version + (S.catalog.package ? "" : " (no download yet)")));
-    const kv3 = el("div", "kv"); kv3.append(el("b", null, "Installed"), el("span", null, S.installed ? "v" + S.installed : "No"));
-    d.append(kv, kv2, kv3);
+    const kv = el("div", "kv"); kv.append(el("b", null, "Mod list"), el("span", null, S.catalog_source === "online" ? "Online: newest release (fxceless/bbc-mods)" : "Built in (not checked online yet)"));
+    const kv2 = el("div", "kv"); kv2.append(el("b", null, "Newest mod pack"), el("span", null, "v" + S.catalog.version + (S.catalog.universal ? " (Universal DLL)" : S.catalog.package ? "" : " (no download yet)")));
+    const kv3 = el("div", "kv"); kv3.append(el("b", null, "Installed mods"), el("span", null, S.installed ? `v${S.installed} (${S.install_mode || "legacy"})` : "No"));
+    const kv4 = el("div", "kv"); kv4.append(el("b", null, "Upstream LARP"), el("span", null, S.larp_update ? (S.larp_update.available ? `v${S.larp_update.current} → v${S.larp_update.latest} available` : `v${S.larp_update.current} (up to date)`) : "Not checked yet"));
+    const kv5 = el("div", "kv"); kv5.append(el("b", null, "Manager version"), el("span", null, "v" + (S.manager_version || "0.1.0") + (S.manager_update_available && S.catalog.manager ? ` → v${S.catalog.manager.version} available` : " (up to date)")));
+    d.append(kv, kv2, kv3, kv4, kv5);
     const box = el("div", "actions-row");
-    addButton(box, "Check for updates", checkUpdates, "Asks GitHub for the newest release.");
-    addButton(box, "Release page", () => call("open_releases"), "Opens the release page in your browser.");
+    addButton(
+      box,
+      S.auto_update_mods ? "Auto-update mods: On" : "Auto-update mods: Off",
+      async () => { S = await call("set_auto_update_mods", { on: !S.auto_update_mods }); render(); },
+      "When on, automatically downloads and installs newer mod packs from fxceless/bbc-mods on launch."
+    );
+    addButton(box, "Check for updates", checkUpdates, "Checks fxceless/bbc-mods and larpcity/larp for newer releases.");
+    if (S.manager_update_available && S.catalog.manager) {
+      addButton(box, `Update Manager to v${S.catalog.manager.version}`, updateManager, "Downloads and replaces BBC Mod Manager, then restarts.");
+    }
+    addButton(box, "Mod releases", () => call("open_releases"), "Opens the BBC Mods release page in your browser.");
+    addButton(box, "LARP releases", () => call("open_cnf"), "Opens github.com/larpcity/larp/releases in your browser.");
     d.append(box);
   } else {
     d.append(el("div", "desc",
@@ -459,7 +499,7 @@ function progress(show, stage, done, total) {
   bar.classList.toggle("indeterminate", !total);
   bar.style.width = pct + "%";
   const mb = (x) => (x / 1048576).toFixed(1);
-  $("progress-text").textContent = total && stage === "Downloading"
+  $("progress-text").textContent = total && stage.startsWith("Downloading")
     ? `${stage}  ${mb(done)} / ${mb(total)} MB` : total ? `${stage}  ${pct}%` : stage + "…";
 }
 
@@ -468,7 +508,28 @@ listen("progress", (e) => progress(true, e.payload.stage, e.payload.done, e.payl
 async function pickFolder() {
   try { S = await call("pick_folder"); } catch { return; }
   render();
-  if (S.root) toast("launcher folder set.", true);
+  if (S.root) toast("Launcher folder set.", true);
+}
+
+async function updateLarp() {
+  if (busy || !S || !S.larp_update || !S.larp_update.available) return;
+  const ok = await confirmBox(
+    `Update LARP to v${S.larp_update.latest}?`,
+    `Downloads official LARP v${S.larp_update.latest} from github.com/larpcity/larp and updates your folder in place. Your mods, mods.ini, custom radios, saves and shader cache stay untouched.`,
+    "Update LARP"
+  );
+  if (!ok) return;
+  setBusy(true);
+  progress(true, "Checking larpcity/larp releases", 0, 0);
+  try {
+    S = await call("update_larp");
+    banner(`LARP updated to v${S.larp_update ? S.larp_update.current : ""}`, "Your mods, custom radios and saves were kept.");
+  } catch {
+    banner("LARP update failed", "See the message on the right.", true);
+  } finally {
+    progress(false);
+    setBusy(false);
+  }
 }
 
 async function install() {
@@ -531,15 +592,50 @@ async function play() {
   render();
 }
 
+async function updateManager() {
+  if (busy) return;
+  setBusy(true);
+  progress(true, "Checking manager release", 0, 0);
+  try {
+    await call("update_manager");
+  } catch {
+    banner("Manager update failed", "See the message on the right.", true);
+    progress(false);
+    setBusy(false);
+  }
+}
+
+async function autoUpdateModsIfReady() {
+  if (busy || !S || !S.auto_update_mods || !S.root || !S.installed || S.up_to_date || S.running) return;
+  if (S.catalog_source !== "online") return;
+  if (S.launcher && !S.launcher.ok) return;
+  setBusy(true);
+  progress(true, `Auto-updating mods to v${S.catalog.version}`, 0, 0);
+  try {
+    S = await call("install_online");
+    banner(`Mods auto-updated to v${S.catalog.version}`, "Latest mods from fxceless/bbc-mods are ready.");
+  } catch {
+    toast("Auto-update failed — you can retry on the Install tab.");
+  } finally {
+    progress(false);
+    setBusy(false);
+  }
+}
+
 async function checkUpdates() {
   try {
     S = await call("refresh_catalog");
-    toast(S.installed && !S.up_to_date ? `v${S.catalog.version} is out: update it on the Install tab.` : "Mod list is up to date.", true);
+    if (S.installed && !S.up_to_date && S.auto_update_mods && !S.running && (!S.launcher || S.launcher.ok)) {
+      await autoUpdateModsIfReady();
+    } else {
+      toast(S.installed && !S.up_to_date ? `v${S.catalog.version} is out: update it on the Install tab.` : "Mod list is up to date.", true);
+    }
   } catch { /* toast shown */ }
   render();
 }
 
 $("btn-pick").onclick = pickFolder;
+$("btn-update-larp").onclick = updateLarp;
 $("btn-getcnf").onclick = () => call("open_cnf");
 $("btn-getcnf2").onclick = () => call("open_cnf");
 $("btn-install").onclick = install;
@@ -578,12 +674,21 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
 (async () => {
   await refresh();
   if (S && !S.root) setTab("install");
-  invoke("refresh_catalog").then((s) => { S = s; render(); }).catch(() => {});
+  invoke("refresh_catalog").then(async (s) => {
+    S = s;
+    render();
+    await autoUpdateModsIfReady();
+  }).catch(() => {});
   setInterval(async () => {
     if (busy || !$("modal").hidden) return;
     try {
       const s = await invoke("get_status");
-      const changed = !S || s.running !== S.running || s.installed !== S.installed;
+      const changed = !S
+        || s.running !== S.running
+        || s.installed !== S.installed
+        || s.install_mode !== S.install_mode
+        || (s.larp_update && s.larp_update.latest) !== (S.larp_update && S.larp_update.latest)
+        || JSON.stringify(s.switches) !== JSON.stringify(S.switches);
       S = s;
       if (changed) render(); else renderPlay();
     } catch { /* ignore */ }
