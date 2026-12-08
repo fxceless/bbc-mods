@@ -123,6 +123,8 @@ enum Source {
     Host { tab: usize, row: usize },
     /// A mod's switch, by its key.
     Mod(&'static str),
+    /// A mod's multi-value row, by its key.
+    ModChoice(&'static str),
 }
 
 #[derive(Clone)]
@@ -205,10 +207,31 @@ fn build(kind: u32) -> Screen {
             screen.tabs.push(ScreenTab { cat_id: HASH_PREFIX | title, sections });
         }
     } else if kind == SCREEN_MODS {
-        for (group, list) in switches::groups() {
+        for (group, list, choices) in switches::tabs() {
             let title = slot(group);
             let title_slot = slot(&group.to_uppercase());
             let mut rows = Vec::new();
+            for c in choices {
+                let values = (c.values)();
+                if values.is_empty() {
+                    continue;
+                }
+                let current = (c.get)().min(values.len() - 1);
+                // As the host's rows: the value now is shown in the label ("Lucia plays as: Vicki").
+                let label_slot = slot(&format!("{}: {}", c.label, values[current]));
+                let desc_slot = slot(c.help);
+                rows.push(screen.rows.len());
+                screen.rows.push(Row {
+                    source: Source::ModChoice(c.key),
+                    on_index: 0,
+                    current,
+                    values,
+                    switch: false,
+                    enabled: true,
+                    label_slot,
+                    desc_slot,
+                });
+            }
             for t in list {
                 let on = (t.get)();
                 let label_slot = slot(t.label);
@@ -259,6 +282,9 @@ fn row_set(ix: usize, to: i32) {
         }
         Source::Mod(key) => {
             let _ = switches::set(key, to != 0);
+        }
+        Source::ModChoice(key) => {
+            let _ = switches::set_choice(key, to as usize);
         }
     }
     let fresh = build(kind);

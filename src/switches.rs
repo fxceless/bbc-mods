@@ -24,12 +24,85 @@ pub struct Switch {
 
 static SWITCHES: Mutex<Vec<Switch>> = Mutex::new(Vec::new());
 
+/// One multi-value row of a mod (a selector: Left / Right step through `values`). The mod keeps its own value (it is
+/// not written to `mods.ini`); the screen reads `values` and `get` each time it is built, so the list may change.
+#[derive(Clone, Copy)]
+pub struct Choice {
+    /// The mod's name: its tab on the screen (shared with its switches, if any).
+    pub group: &'static str,
+    /// Unique key.
+    pub key: &'static str,
+    pub label: &'static str,
+    /// One line of help.
+    pub help: &'static str,
+    /// The values shown, in order.
+    pub values: fn() -> Vec<String>,
+    /// The index of the value now.
+    pub get: fn() -> usize,
+    /// Sets the value by index; the mod reacts at once.
+    pub set: fn(usize),
+}
+
+static CHOICES: Mutex<Vec<Choice>> = Mutex::new(Vec::new());
+/// The groups (tabs) in the order their first switch or choice was registered.
+static ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+fn note_group(group: &'static str) {
+    let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+    if !order.contains(&group) {
+        order.push(group);
+    }
+}
+
+/// Registers a mod's multi-value row (call from the mod's install).
+pub fn register_choice(choice: Choice) {
+    note_group(choice.group);
+    let mut list = CHOICES.lock().unwrap_or_else(|e| e.into_inner());
+    if !list.iter().any(|c| c.key == choice.key) {
+        list.push(choice);
+    }
+}
+
+/// Every tab: (group, its switches, its choices), groups in registration order.
+pub fn tabs() -> Vec<(&'static str, Vec<Switch>, Vec<Choice>)> {
+    let order = ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let switches = switches().clone();
+    let choices = CHOICES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    order
+        .into_iter()
+        .map(|g| {
+            (
+                g,
+                switches.iter().filter(|s| s.group == g).copied().collect(),
+                choices.iter().filter(|c| c.group == g).copied().collect(),
+            )
+        })
+        .collect()
+}
+
+/// Sets a choice by key; false for an unknown key or index.
+pub fn set_choice(key: &str, index: usize) -> bool {
+    let found = CHOICES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.key == key).copied();
+    let Some(c) = found else {
+        return false;
+    };
+    if index >= (c.values)().len() {
+        return false;
+    }
+    if (c.get)() != index {
+        (c.set)(index);
+        tracing::info!("mod settings: {key} = {index}");
+    }
+    true
+}
+
 fn switches() -> std::sync::MutexGuard<'static, Vec<Switch>> {
     SWITCHES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Registers a mod's switch (call from the mod's install), applying its `mods.ini` value if any.
 pub fn register(switch: Switch) {
+    note_group(switch.group);
     if let Some(on) = saved_value(switch.key) {
         (switch.set)(on);
     }
