@@ -159,8 +159,8 @@ python tools/make-release.py `
   --plugin mods/custom-radio/target/release/custom_radio.dll `
   --radio-tools mods/custom-radio/tools `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.2 `
-  --version 0.7.0 `
+  --manager-version 0.3.3 `
+  --version 0.7.1 `
   --out dist
 ```
 

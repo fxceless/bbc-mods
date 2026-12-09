@@ -830,7 +830,8 @@ fn larp_update_for(layout: &Layout, rel: &LarpRelease) -> Option<LarpUpdateInfo>
     Some(LarpUpdateInfo {
         current: format!("{}.{}.{}", cur.0, cur.1, cur.2),
         latest: rel.version.clone(),
-        available: lat > cur,
+        // Also offer a 1-click repair if a Linux/Proton build was mistakenly extracted on Windows.
+        available: lat > cur || is_non_windows_label(&line),
         asset_name: asset.map(|a| a.name.clone()),
         asset_size: asset.map_or(0, |a| a.size),
         html_url: rel.html_url.clone(),
@@ -1001,58 +1002,101 @@ fn fetch_catalog() -> Result<(Catalog, HashMap<String, String>), String> {
     Err("No release with a mod list was found yet.".into())
 }
 
-/// Checks `https://github.com/larpcity/larp/releases/latest` for the newest upstream LARP release.
+/// Returns true when a release tag or asset filename targets a non-Windows OS
+/// (e.g. `v1.3.0-linux`, `larp-v1.3.0-linux-linux-FULL.zip`, Proton/SteamOS/macOS builds).
+fn is_non_windows_label(s: &str) -> bool {
+    let lc = s.to_ascii_lowercase();
+    ["linux", "proton", "steamos", "steamdeck", "macos", "darwin", "osx"]
+        .iter()
+        .any(|tok| lc.contains(tok))
+}
+
+/// Picks the newest stable **Windows** release from GitHub's `/releases` list, ignoring drafts,
+/// prereleases, non-Windows-only tags (`v1.3.0-linux`), and non-Windows/Intel-Arc assets while
+/// supporting combined multi-platform releases (e.g. `LarpCity v1.3.0 - NVIDIA, AMD and Linux`).
+fn pick_latest_windows_larp(releases: &[serde_json::Value]) -> Result<LarpRelease, String> {
+    let mut best: Option<((u32, u32, u32), LarpRelease)> = None;
+
+    for rel in releases {
+        if rel["draft"].as_bool().unwrap_or(false) || rel["prerelease"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        let Some(tag) = rel["tag_name"].as_str() else { continue };
+        if is_non_windows_label(tag) {
+            continue;
+        }
+        let Some(v) = parse_version(tag) else { continue };
+        let version = format!("{}.{}.{}", v.0, v.1, v.2);
+        let html_url = rel["html_url"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("https://github.com/{LARP_OWNER}/{LARP_REPO}/releases/tag/{tag}"));
+
+        let mut nvidia_asset: Option<LarpAsset> = None;
+        let mut amd_asset: Option<LarpAsset> = None;
+        let mut fallback_zip: Option<LarpAsset> = None;
+
+        for a in rel["assets"].as_array().into_iter().flatten() {
+            let Some(name) = a["name"].as_str() else { continue };
+            let Some(dl) = a["browser_download_url"].as_str() else { continue };
+            let lc = name.to_ascii_lowercase();
+            if !lc.ends_with(".zip")
+                || !allowed_larp_download(dl)
+                || is_non_windows_label(&lc)
+                || lc.contains("-arc-")
+                || lc.contains("_arc_")
+            {
+                continue;
+            }
+            let size = a["size"].as_u64().unwrap_or(0);
+            let sha256 = a["digest"]
+                .as_str()
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .map(str::to_owned);
+            let asset = LarpAsset { name: name.to_owned(), url: dl.to_owned(), size, sha256 };
+            let rank = |n: &str| -> u8 {
+                let l = n.to_ascii_lowercase();
+                (if l.contains("windows") || l.contains("win64") { 2 } else { 0 })
+                    + (if l.contains("full") { 1 } else { 0 })
+            };
+            if lc.contains("amd") {
+                if amd_asset.as_ref().is_none_or(|cur| rank(&asset.name) > rank(&cur.name)) {
+                    amd_asset = Some(asset);
+                }
+            } else if lc.contains("nvidia") || lc.contains("windows") || lc.contains("full") {
+                if nvidia_asset.as_ref().is_none_or(|cur| rank(&asset.name) > rank(&cur.name)) {
+                    nvidia_asset = Some(asset);
+                }
+            } else if fallback_zip.is_none() {
+                fallback_zip = Some(asset);
+            }
+        }
+        if nvidia_asset.is_none() {
+            nvidia_asset = fallback_zip;
+        }
+        if nvidia_asset.is_none() && amd_asset.is_none() {
+            continue;
+        }
+        let candidate = LarpRelease { version, tag: tag.to_owned(), html_url, nvidia_asset, amd_asset };
+        if best.as_ref().is_none_or(|(bv, _)| v > *bv) {
+            best = Some((v, candidate));
+        }
+    }
+
+    best.map(|(_, r)| r).ok_or_else(|| "No Windows LARP release found on larpcity/larp.".into())
+}
+
+/// Checks `https://github.com/larpcity/larp/releases` for the newest upstream **Windows** LARP release.
 fn fetch_latest_larp() -> Result<LarpRelease, String> {
-    let url = format!("https://api.github.com/repos/{LARP_OWNER}/{LARP_REPO}/releases/latest");
-    let rel: serde_json::Value = agent()
+    let url = format!("https://api.github.com/repos/{LARP_OWNER}/{LARP_REPO}/releases?per_page=25");
+    let rels: Vec<serde_json::Value> = agent()
         .get(&url)
         .set("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("Could not check LARP releases: {e}"))?
         .into_json()
         .map_err(|e| format!("Unexpected response from LARP GitHub: {e}"))?;
-    let tag = rel["tag_name"].as_str().ok_or("Missing tag_name in LARP release")?.to_owned();
-    let v = parse_version(&tag).ok_or_else(|| format!("Unrecognized LARP version tag {tag}"))?;
-    let version = format!("{}.{}.{}", v.0, v.1, v.2);
-    let html_url = rel["html_url"]
-        .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("https://github.com/{LARP_OWNER}/{LARP_REPO}/releases/tag/{tag}"));
-
-    let mut nvidia_asset: Option<LarpAsset> = None;
-    let mut amd_asset: Option<LarpAsset> = None;
-    let mut fallback_zip: Option<LarpAsset> = None;
-
-    for a in rel["assets"].as_array().into_iter().flatten() {
-        let Some(name) = a["name"].as_str() else { continue };
-        let Some(dl) = a["browser_download_url"].as_str() else { continue };
-        if !name.to_ascii_lowercase().ends_with(".zip") || !allowed_larp_download(dl) {
-            continue;
-        }
-        let size = a["size"].as_u64().unwrap_or(0);
-        let sha256 = a["digest"]
-            .as_str()
-            .and_then(|d| d.strip_prefix("sha256:"))
-            .map(str::to_owned);
-        let asset = LarpAsset { name: name.to_owned(), url: dl.to_owned(), size, sha256 };
-        let lc = name.to_ascii_lowercase();
-        if lc.contains("amd") {
-            if amd_asset.as_ref().is_none_or(|cur| lc.contains("full") && !cur.name.to_ascii_lowercase().contains("full")) {
-                amd_asset = Some(asset);
-            }
-        } else if lc.contains("nvidia") || lc.contains("full") {
-            if nvidia_asset.as_ref().is_none_or(|cur| lc.contains("full") && !cur.name.to_ascii_lowercase().contains("full")) {
-                nvidia_asset = Some(asset);
-            }
-        } else if fallback_zip.is_none() {
-            fallback_zip = Some(asset);
-        }
-    }
-    if nvidia_asset.is_none() {
-        nvidia_asset = fallback_zip;
-    }
-
-    Ok(LarpRelease { version, tag, html_url, nvidia_asset, amd_asset })
+    pick_latest_windows_larp(&rels)
 }
 
 #[derive(Serialize, Clone)]
@@ -2107,5 +2151,100 @@ mod tests {
         let c = check_launcher(&l, &cat);
         assert!(c.ok && c.universal && c.family == "LARP" && c.version.as_deref() == Some("1.2.4"), "{c:?}");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn larp_release_picker_skips_linux_and_picks_windows() {
+        let rels = vec![
+            serde_json::json!({
+                "tag_name": "v1.3.0-linux",
+                "name": "LarpCity v1.3.0-linux - Linux/Proton (FULL)",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/larpcity/larp/releases/tag/v1.3.0-linux",
+                "assets": [{
+                    "name": "larp-v1.3.0-linux-FULL.zip",
+                    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.3.0-linux/larp-v1.3.0-linux-FULL.zip",
+                    "size": 123456
+                }]
+            }),
+            serde_json::json!({
+                "tag_name": "v1.2.4",
+                "name": "LarpCity v1.2.4 - Windows",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/larpcity/larp/releases/tag/v1.2.4",
+                "assets": [
+                    {
+                        "name": "larp-v1.2.4-linux-FULL.zip",
+                        "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.4/larp-v1.2.4-linux-FULL.zip",
+                        "size": 111
+                    },
+                    {
+                        "name": "larp-v1.2.4-windows-FULL.zip",
+                        "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.4/larp-v1.2.4-windows-FULL.zip",
+                        "size": 222
+                    },
+                    {
+                        "name": "larp-v1.2.4-windows-AMD-FULL.zip",
+                        "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.4/larp-v1.2.4-windows-AMD-FULL.zip",
+                        "size": 333
+                    }
+                ]
+            }),
+        ];
+        let picked = pick_latest_windows_larp(&rels).unwrap();
+        assert_eq!(picked.tag, "v1.2.4");
+        assert_eq!(picked.version, "1.2.4");
+        assert_eq!(picked.nvidia_asset.as_ref().unwrap().name, "larp-v1.2.4-windows-FULL.zip");
+        assert_eq!(picked.amd_asset.as_ref().unwrap().name, "larp-v1.2.4-windows-AMD-FULL.zip");
+    }
+
+    #[test]
+    fn larp_release_picker_handles_combined_v130_multiplatform_release() {
+        let rels = vec![serde_json::json!({
+            "tag_name": "v1.3.0",
+            "name": "LarpCity v1.3.0 - NVIDIA, AMD and Linux",
+            "draft": false,
+            "prerelease": false,
+            "html_url": "https://github.com/larpcity/larp/releases/tag/v1.3.0",
+            "assets": [
+                {
+                    "name": "larp-v1.3.0-amd-windows-amd-FULL.zip",
+                    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.3.0/larp-v1.3.0-amd-windows-amd-FULL.zip",
+                    "size": 100
+                },
+                {
+                    "name": "larp-v1.3.0-amd-windows-amd-UPDATE.zip",
+                    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.3.0/larp-v1.3.0-amd-windows-amd-UPDATE.zip",
+                    "size": 90
+                },
+                {
+                    "name": "larp-v1.3.0-linux-linux-FULL.zip",
+                    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.3.0/larp-v1.3.0-linux-linux-FULL.zip",
+                    "size": 110
+                },
+                {
+                    "name": "larp-v1.3.0-linux-linux-UPDATE.zip",
+                    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.3.0/larp-v1.3.0-linux-linux-UPDATE.zip",
+                    "size": 95
+                },
+                {
+                    "name": "larp-v1.3.0-windows-FULL.zip",
+                    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.3.0/larp-v1.3.0-windows-FULL.zip",
+                    "size": 120
+                },
+                {
+                    "name": "larp-v1.3.0-windows-UPDATE.zip",
+                    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.3.0/larp-v1.3.0-windows-UPDATE.zip",
+                    "size": 105
+                }
+            ]
+        })];
+        let picked = pick_latest_windows_larp(&rels).unwrap();
+        assert_eq!(picked.tag, "v1.3.0");
+        assert_eq!(picked.version, "1.3.0");
+        assert_eq!(picked.nvidia_asset.as_ref().unwrap().name, "larp-v1.3.0-windows-FULL.zip");
+        assert_eq!(picked.amd_asset.as_ref().unwrap().name, "larp-v1.3.0-amd-windows-amd-FULL.zip");
     }
 }
