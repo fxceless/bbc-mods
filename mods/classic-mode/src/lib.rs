@@ -519,6 +519,7 @@ pub static KILL_ESSENTIAL: AtomicBool = AtomicBool::new(false);
 pub static FREE_COMBAT_ON: AtomicBool = AtomicBool::new(false);
 pub static STEAL_ANY_CAR_ON: AtomicBool = AtomicBool::new(false);
 pub static FREE_KARMA_ON: AtomicBool = AtomicBool::new(false);
+pub static RESET_KARMA_POSITIVE_ON: AtomicBool = AtomicBool::new(false);
 static KARMA_RESET_APPLIED: AtomicBool = AtomicBool::new(false);
 
 #[inline]
@@ -712,6 +713,7 @@ pub fn install(base: usize) {
     LIFT_CALM_ZONES.store(!env_on("BBC_MOD_KEEP_AREA_LOCKS"), Ordering::Release);
     // Start values: the launcher's switches, then the choices saved from the Mod Settings tab (mods.ini).
     FREE_KARMA_ON.store(env_on("BBC_MOD_FREE_KARMA"), Ordering::Release);
+    RESET_KARMA_POSITIVE_ON.store(env_on("BBC_MOD_RESET_KARMA_POSITIVE"), Ordering::Release);
     FREE_COMBAT_ON.store(env_on("BBC_MOD_FREE_COMBAT"), Ordering::Release);
     STEAL_ANY_CAR_ON.store(env_on("BBC_MOD_STEAL_ANY_CAR"), Ordering::Release);
     KILL_ALLIES.store(env_on("BBC_MOD_KILL_ALLIES"), Ordering::Release);
@@ -1506,14 +1508,21 @@ pub fn reset_relationship_and_reputation_to_max() -> Option<(i32, usize, f32)> {
 }
 
 extern "C" fn hook_temp_save_load(save_data: usize) {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_KARMA_ON.load(Ordering::Relaxed) {
+    let free_karma = FREE_KARMA_ON.load(Ordering::Relaxed);
+    let reset_pos = RESET_KARMA_POSITIVE_ON.load(Ordering::Relaxed);
+    // Live switches (Mod Settings): both off = the game's own function, untouched.
+    if !free_karma && !reset_pos {
         let o: extern "C" fn(usize) = unsafe { std::mem::transmute(ORIG_TEMP_SAVE_LOAD.load(Ordering::Acquire)) };
         return o(save_data);
     }
     let orig: extern "C" fn(usize) =
         unsafe { std::mem::transmute(ORIG_TEMP_SAVE_LOAD.load(Ordering::Acquire)) };
     orig(save_data);
+
+    if reset_pos {
+        let _ = reset_relationship_and_reputation_to_max();
+        return;
+    }
 
     let base = BASE.load(Ordering::Acquire);
     unsafe {
@@ -2406,6 +2415,9 @@ unsafe fn clear_player_vehicle_theft_flags(base: usize) {
 extern "C" fn hook_volumelock_accumulate(ctx: usize, volume: usize) -> u8 {
     let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
     let steal_on = STEAL_ANY_CAR_ON.load(Ordering::Relaxed);
+    if RESET_KARMA_POSITIVE_ON.load(Ordering::Relaxed) && !KARMA_RESET_APPLIED.load(Ordering::Acquire) {
+        let _ = reset_relationship_and_reputation_to_max();
+    }
     // Live switches (Mod Settings): off = the game's own function, untouched.
     if !combat_on && !steal_on {
         let o: extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(ORIG_VOLUMELOCK_ACCUM.load(Ordering::Acquire)) };
@@ -3884,6 +3896,21 @@ fn register_switches() {
         help: "No negative reputation or relationship changes from what you do.",
         get: || FREE_KARMA_ON.load(Ordering::Acquire),
         set: |on| FREE_KARMA_ON.store(on, Ordering::Release),
+    });
+    register(Switch {
+        group,
+        key: "classic_mode.reset_karma_positive",
+        label: "Reset karma & relationship to positive max",
+        help: "Maxes Jason & Lucia's relationship (100/100) and resets all reputation/temperament stats to positive max immediately and on save load.",
+        get: || RESET_KARMA_POSITIVE_ON.load(Ordering::Acquire),
+        set: |on| {
+            RESET_KARMA_POSITIVE_ON.store(on, Ordering::Release);
+            if on {
+                let _ = reset_relationship_and_reputation_to_max();
+            } else {
+                KARMA_RESET_APPLIED.store(false, Ordering::Release);
+            }
+        },
     });
     register_choice(Choice {
         group,
