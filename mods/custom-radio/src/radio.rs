@@ -669,7 +669,8 @@ fn coordinator_thread(rt: Arc<Runtime>) {
         if active_idx != 0 {
             let user_paused = USER_PAUSED.load(Ordering::Acquire);
             let on_foot_ok = PLAY_ON_FOOT.load(Ordering::Relaxed);
-            let vehicle_ok = !snap.player_ready || snap.in_vehicle || on_foot_ok;
+            // Never play radio/Spotify/local audio on loading screens or menus before the player is in-world.
+            let vehicle_ok = snap.player_ready && (snap.in_vehicle || on_foot_ok);
             let menu_pause = PAUSE_IN_MENU.load(Ordering::Relaxed) && snap.paused;
             let should_pause = user_paused || !vehicle_ok || menu_pause;
 
@@ -1143,11 +1144,26 @@ fn spawn_youtube_worker(
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetAsyncKeyState(key: i32) -> i16;
+    fn GetForegroundWindow() -> usize;
+    fn GetWindowThreadProcessId(hwnd: usize, process_id: *mut u32) -> u32;
 }
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LoadLibraryA(name: *const std::ffi::c_char) -> usize;
     fn GetProcAddress(module: usize, name: *const std::ffi::c_char) -> usize;
+    fn GetCurrentProcessId() -> u32;
+}
+
+fn is_game_foreground() -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg == 0 {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, &mut pid);
+        pid != 0 && pid == GetCurrentProcessId()
+    }
 }
 
 type XInputGetState = unsafe extern "system" fn(u32, *mut [u8; 16]) -> u32;
@@ -1170,10 +1186,19 @@ fn input_thread() {
     loop {
         std::thread::sleep(Duration::from_millis(25));
         if !is_enabled() {
+            prev_kb = [false; 10];
             continue;
         }
         let snap = game_bridge::snapshot();
-        if snap.paused {
+        // Ignore all hotkeys while loading, paused, or when another app has OS focus.
+        if !snap.player_ready || snap.paused || !is_game_foreground() {
+            prev_kb = [false; 10];
+            lt_held = false;
+            rt_held = false;
+            prev_x = false;
+            prev_r3 = false;
+            prev_dpad_down = false;
+            prev_dpad_up = false;
             continue;
         }
 

@@ -63,6 +63,14 @@ const REL_BREAK_ENTRY: [u8; 9] = [
     0x48, 0x81, 0xec, 0xd8, 0x00, 0x00, 0x00,
 ];
 
+const REL_LOCK_RVA: usize = 0x0285_2000;
+const REL_LOCK_ENTRY: [u8; 9] = [
+    0x56, 0x57,
+    0x48, 0x81, 0xec, 0xd8, 0x00, 0x00, 0x00,
+];
+
+const REL_GET_PHASE2_THRESHOLD_RVA: usize = 0x0285_1ee0;
+
 const TEMP_SAVE_LOAD_RVA: usize = 0x0285_2bc0;
 const TEMP_SAVE_LOAD_ENTRY: [u8; 16] = [
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
@@ -72,6 +80,10 @@ const TEMP_SAVE_LOAD_ENTRY: [u8; 16] = [
 const TUNABLE_HASH_RVA: usize = 0x01db_e9c0;
 const TUNABLE_SALT_RVA: usize = 0x0001_9da0;
 const TUNABLE_GET_I32_RVA: usize = 0x051c_ce80;
+const TUNABLE_GET_F32_RVA: usize = 0x019b_ce10;
+
+const TEMP_TUNABLE_NS: u32 = 0xb3d8_d3f0;
+const TEMP_MAX_VALUE_HASH: u32 = 0x8c3c_a0d0;
 
 const REL_TUNABLE_NS: u32 = 0xab13_47a3;
 const REL_DROP_TIER_HASH: u32 = 0x9745_2f44;
@@ -79,14 +91,24 @@ const REL_RAISE_TIER_HASH: u32 = 0x3946_5b8f;
 
 // Struct offsets on g_TemperamentMgr / CTemperamentData
 const MGR_CONFIG_OFF: usize = 0x140;
+const MGR_TEMP_BUCKETS_COUNT_OFF: usize = 0x148;
+const MGR_TEMP_BUCKETS_PTR_OFF: usize = 0x150;
 const MGR_REL_SCORE_OFF: usize = 0x17c;
+const MGR_REL_JASON_METER_OFF: usize = 0x180;
+const MGR_REL_LUCIA_METER_OFF: usize = 0x184;
+const MGR_REL_MAX_OFF: usize = 0x188;
+const MGR_REL_MIN_OFF: usize = 0x18c;
 const MGR_REL_BROKEN_OFF: usize = 0x190;
+const MGR_REL_LOCKED_OFF: usize = 0x191;
+const CFG_TEMP_MAX_OFF: usize = 0x24;
 const CFG_REL_BUCKETS_COUNT_OFF: usize = 0x78;
 const CFG_REL_BUCKETS_PTR_OFF: usize = 0x80;
 const TEMP_MODE_OFF: usize = 0x140;
 const TEMP_VALUE_OFF: usize = 0x144;
 const TEMP_STATE_OFF: usize = 0x148;
+const TEMP_LOCKED_OFF: usize = 0x14d;
 const TEMP_STATE_IRREDEEMABLE: i32 = 3;
+const REL_SCORE_MAX: i32 = 100;
 
 // --- Part B: Free Combat (Weapon/Area Lockouts & Non-Essential NPC Protection) ---
 const PLAYER_PED_RVA: usize = 0x0ab5_6e38;
@@ -176,9 +198,6 @@ const CAN_ATTACK_TARGET_ENTRY: [u8; 13] = [
     0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x30, 0x49, 0x89, 0xd6,
 ];
 
-const IS_LOCK_STATE_BLOCKING_RVA: usize = 0x0060_3670;
-const IS_LOCK_STATE_BLOCKING_ENTRY: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20];
-
 const SET_VEHICLE_LOCK_STATE_RVA: usize = 0x00fc_5030;
 const SET_VEHICLE_LOCK_STATE_ENTRY: [u8; 16] = [
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
@@ -243,9 +262,39 @@ static ORIG_INPUT_DISABLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_INPUT_DISABLE_RELATED: AtomicUsize = AtomicUsize::new(0);
 static COMBAT_INPUT_IDS: Mutex<Vec<(usize, Vec<u32>)>> = Mutex::new(Vec::new());
 
-const IS_VEHICLE_UNLOCKED_RVA: usize = 0x00c1_e520;
-const IS_VEHICLE_UNLOCKED_ENTRY: [u8; 10] = [
+/// `0x140d66160`: `CanPedEnterVehicle(veh_comp, ped, allow_hard_lock, allow_break_in) -> u8`
+/// (24 callers including `0x140971932` and the steal/break-in prompt check `0x1440f9bee`/`0x1440f9c05`).
+const CAN_PED_ENTER_VEH_RVA: usize = 0x00d6_6160;
+const CAN_PED_ENTER_VEH_ENTRY: [u8; 10] = [
     0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x20,
+];
+
+/// `0x140d66390`: `IsEntityBlockedByVolumeLockBit(entity, bit, ped) -> u8` (5 callers, invokes
+/// `0x145289540` directly bypassing the player VolumeLock hooks):
+/// - `0x140d662a0` (bits `0x12`, `0x13`: block breaking into/stealing locked vehicles in zone)
+/// - `0x143848320` (bit `0x14`: block entering/stealing owned neighborhood vehicles in zone)
+/// - `0x14205e4d0` (bit `0x15`: block entering protected `[vc+0x17] & 0x40` vehicles in zone)
+/// - `0x14205e470` (bit `0x53`: block carjacking occupied vehicles in zone)
+/// - `0x140566eee` (bit `0x09`: no violence)
+const VEH_VOLUMELOCK_BIT_RVA: usize = 0x00d6_6390;
+const VEH_VOLUMELOCK_BIT_ENTRY: [u8; 10] = [
+    0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0x90, 0x02, 0x00, 0x00,
+];
+
+/// `0x140d66510`: `IsDoorUnlockedForPed(veh_comp, ped, lock_state) -> u8` (10 callers including
+/// `CanPedEnterVehicle` `0x140d66160`, `TaskEnterVehicle` `0x1414dfe60`, `0x1414e1934`,
+/// `0x1414e2cfd`, `0x14191fd80`, `0x1427fbb19`, `0x142d9ff29`, `0x144afa7a8`, `0x1457c5783`).
+const IS_DOOR_UNLOCKED_FOR_PED_RVA: usize = 0x00d6_6510;
+const IS_DOOR_UNLOCKED_FOR_PED_ENTRY: [u8; 12] = [
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+];
+
+/// `0x141293330`: `IsPedLockedOutOfVehicle(veh, ped) -> u8` (checks `[vc+0xf54]/[vc+0xf58]`
+/// per-ped lockout blacklist, `SET_VEHICLE_DOORS_LOCKED_FOR_PLAYER`; 4 callers including
+/// `0x141951b50`).
+const IS_PED_LOCKED_OUT_OF_VEH_RVA: usize = 0x0129_3330;
+const IS_PED_LOCKED_OUT_OF_VEH_ENTRY: [u8; 7] = [
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20,
 ];
 
 /// `0x14103cd40`: `CPlayerTargeting::UpdateLocks(this, pos_a, pos_b)` on `[CPlayerInfo + 0x10b0]`.
@@ -357,24 +406,44 @@ const SET_COMPANION_PROOFS_RVA: usize = 0x0576_38a0; // fn(*mut u8 comp, u8 enab
 const SET_PED_CONFIG_FLAG_RVA: usize = 0x0126_7370; // fn(CPed*, u32 flag, u8 enable)
 const GET_PED_FLAGS_COMP_RVA: usize = 0x04ef_6280; // fn(u32 entityId) -> *mut u8
 const GET_VEHICLE_COMP_RVA: usize = 0x04eb_3780; // fn(u32 entityId) -> *mut u8 (+0xf4c = eVehicleLockState)
+const GET_VEHICLE_DOORS_COMP_RVA: usize = 0x04f1_bf10; // fn(u32 entityId) -> *mut u8 (+0x24 count, +0x30 array stride 0xc0, +0x40 lock_state)
 const GET_WEAPON_USE_COMP_RVA: usize = 0x0520_f7a0; // fn(u32 entityId) -> *const u8 (comp43: +0x10 flags, +0x60..+0x6c codes, +0x1c8 hold mode)
 const UNPACK_ENTITY_POS_RVA: usize = 0x04dc_3790; // fn(*const [u8; 16], *mut [f32; 4])
 
-const CARLOCK_UNLOCKED: u32 = 1;
-const CARLOCK_NEIGHBORHOOD: u32 = 0x14; // 20: "Vehicles in your neighborhood can't be stolen."
+const CARLOCK_LOCKED: u32 = 2; // Hard-locked (cannot enter or break in)
+const CARLOCK_LOCKOUT_PLAYER_ONLY: u32 = 3; // Hard-locked for player only
+const CARLOCK_CAN_BE_BROKEN_INTO: u32 = 7; // Vanilla stealable (break-in / steal minigame / missing key)
+const CARLOCK_CANNOT_ENTER: u32 = 10; // Hard-locked (cannot enter)
+const CARLOCK_PER_DOOR: u32 = 11; // Individual door lock states in CDoorsComp
+
+/// Returns `true` for hard-locked vehicle states that prevent even vanilla break-in/stealing.
+/// States `5`, `7`, and `20` (`CARLOCK_NEIGHBORHOOD`) already support vanilla break-in + minigame.
+#[inline]
+fn is_hard_locked_state(lock_state: u32) -> bool {
+    matches!(lock_state, CARLOCK_LOCKED | CARLOCK_LOCKOUT_PLAYER_ONLY | CARLOCK_CANNOT_ENTER)
+}
+
+/// Subset of `COMBAT_VOLUMELOCK_MASK` covering vehicle theft, break-in, neighborhood cars, and carjacking.
+const VEHICLE_THEFT_VOLUMELOCK_MASK: [u32; 3] = [
+    (1 << 0x11) | (1 << 0x12) | (1 << 0x13) | (1 << 0x14) | (1 << 0x15) | (1 << 0x18),
+    (1 << (0x3e - 32)),
+    (1 << (0x53 - 64)),
+];
 
 /// 96-bit `VolumeLock` (`[CPlayerInfo + 0x1080] + 0x18..+0x24`) combat, weapon,
 /// and vehicle-theft restriction bits verified from direct readers and callers:
 /// - word 0: 0x05 (combat/weapon), 0x07 (hostile action), 0x09 (no violence/shooting),
 ///           0x0c (CanFireAtEntity target-zone ban), 0x0f (hostile action), 0x10 (melee/combat),
-///           0x11 (no vehicle theft / car stealing), 0x12, 0x13 (melee/combat),
+///           0x11 (no vehicle theft / car stealing), 0x12, 0x13 (no breaking into locked vehicles),
+///           0x14 (no stealing neighborhood/owned vehicles), 0x15 (no stealing protected vehicles),
 ///           0x16 (weapon equip/wheel), 0x17 (weapon draw/holster),
 ///           0x18 (stealing/crime on dynamic entities), 0x1b (weapon item restricted)
 /// - word 1: 0x2f (weapon/combat), 0x37 (targeting no-fire zone probe), 0x38, 0x39 (targeting/aim),
 ///           0x3a (weapon use), 0x3b (melee/aim/combat), 0x3e (robbing/carjacking peds),
 ///           0x3f (targeting target-zone probe)
 /// - word 2: 0x40, 0x41 (targeting target-zone probe / weapon mask), 0x49 (weapon item restricted),
-///           0x4a (UpdateCanFireReasons weapon-use block 0x1f), 0x51 (weapon restricted)
+///           0x4a (UpdateCanFireReasons weapon-use block 0x1f), 0x51 (weapon restricted),
+///           0x53 (no carjacking occupied vehicles)
 const COMBAT_VOLUMELOCK_MASK: [u32; 3] = [
     (1 << 0x05)
         | (1 << 0x07)
@@ -385,6 +454,8 @@ const COMBAT_VOLUMELOCK_MASK: [u32; 3] = [
         | (1 << 0x11)
         | (1 << 0x12)
         | (1 << 0x13)
+        | (1 << 0x14)
+        | (1 << 0x15)
         | (1 << 0x16)
         | (1 << 0x17)
         | (1 << 0x18)
@@ -401,7 +472,8 @@ const COMBAT_VOLUMELOCK_MASK: [u32; 3] = [
         | (1 << (0x41 - 64))
         | (1 << (0x49 - 64))
         | (1 << (0x4a - 64))
-        | (1 << (0x51 - 64)),
+        | (1 << (0x51 - 64))
+        | (1 << (0x53 - 64)),
 ];
 
 const ENTITY_TYPE_VEHICLE: u8 = 2;
@@ -445,13 +517,21 @@ static BASE: AtomicUsize = AtomicUsize::new(0);
 pub static KILL_ALLIES: AtomicBool = AtomicBool::new(false);
 pub static KILL_ESSENTIAL: AtomicBool = AtomicBool::new(false);
 pub static FREE_COMBAT_ON: AtomicBool = AtomicBool::new(false);
+pub static STEAL_ANY_CAR_ON: AtomicBool = AtomicBool::new(false);
 pub static FREE_KARMA_ON: AtomicBool = AtomicBool::new(false);
+static KARMA_RESET_APPLIED: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+fn steal_any_car_active() -> bool {
+    STEAL_ANY_CAR_ON.load(Ordering::Relaxed) || FREE_COMBAT_ON.load(Ordering::Relaxed)
+}
 
 static ORIG_TEMP_APPLY: AtomicUsize = AtomicUsize::new(0);
 static ORIG_REL_APPLY: AtomicUsize = AtomicUsize::new(0);
 static ORIG_REL_APPLY2: AtomicUsize = AtomicUsize::new(0);
 static ORIG_REL_SET_SCORE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_REL_BREAK: AtomicUsize = AtomicUsize::new(0);
+static ORIG_REL_LOCK: AtomicUsize = AtomicUsize::new(0);
 static ORIG_TEMP_SAVE_LOAD: AtomicUsize = AtomicUsize::new(0);
 
 static ORIG_WEAPON_BLOCK: AtomicUsize = AtomicUsize::new(0);
@@ -474,9 +554,11 @@ static ORIG_WEAPON_BLOCK_INNER: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ZONE_COMBAT_BLOCK: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CAN_FIRE_AT_TARGET: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CAN_ATTACK_TARGET: AtomicUsize = AtomicUsize::new(0);
-static ORIG_IS_LOCK_STATE_BLOCKING: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SET_VEH_LOCK_STATE: AtomicUsize = AtomicUsize::new(0);
-static ORIG_IS_VEH_UNLOCKED: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CAN_PED_ENTER_VEH: AtomicUsize = AtomicUsize::new(0);
+static ORIG_VEH_VOLUMELOCK_BIT: AtomicUsize = AtomicUsize::new(0);
+static ORIG_IS_DOOR_UNLOCKED_FOR_PED: AtomicUsize = AtomicUsize::new(0);
+static ORIG_IS_PED_LOCKED_OUT_OF_VEH: AtomicUsize = AtomicUsize::new(0);
 static ORIG_TARGETING_UPDATE_LOCKS: AtomicUsize = AtomicUsize::new(0);
 static ORIG_IS_TARGET_IN_NO_COMBAT_ZONE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CAN_FIRE_AT_ENTITY: AtomicUsize = AtomicUsize::new(0);
@@ -631,11 +713,13 @@ pub fn install(base: usize) {
     // Start values: the launcher's switches, then the choices saved from the Mod Settings tab (mods.ini).
     FREE_KARMA_ON.store(env_on("BBC_MOD_FREE_KARMA"), Ordering::Release);
     FREE_COMBAT_ON.store(env_on("BBC_MOD_FREE_COMBAT"), Ordering::Release);
+    STEAL_ANY_CAR_ON.store(env_on("BBC_MOD_STEAL_ANY_CAR"), Ordering::Release);
     KILL_ALLIES.store(env_on("BBC_MOD_KILL_ALLIES"), Ordering::Release);
     KILL_ESSENTIAL.store(env_on("BBC_MOD_KILL_ESSENTIAL"), Ordering::Release);
     register_switches();
     let free_karma = FREE_KARMA_ON.load(Ordering::Acquire);
     let free_combat = FREE_COMBAT_ON.load(Ordering::Acquire);
+    let steal_any_car = STEAL_ANY_CAR_ON.load(Ordering::Acquire);
     let kill_allies = KILL_ALLIES.load(Ordering::Acquire);
     let kill_essential = KILL_ESSENTIAL.load(Ordering::Acquire);
 
@@ -683,13 +767,21 @@ pub fn install(base: usize) {
         ));
         ok += u32::from(place(
             base,
+            "Rel_Lock",
+            REL_LOCK_RVA,
+            &REL_LOCK_ENTRY,
+            hook_rel_lock as *const () as usize,
+            &ORIG_REL_LOCK,
+        ));
+        ok += u32::from(place(
+            base,
             "Temp_SaveLoad",
             TEMP_SAVE_LOAD_RVA,
             &TEMP_SAVE_LOAD_ENTRY,
             hook_temp_save_load as *const () as usize,
             &ORIG_TEMP_SAVE_LOAD,
         ));
-        tracing::info!("mod: freeroam: FREE_KARMA hooks placed ({ok}/6), on={free_karma}");
+        tracing::info!("mod: freeroam: FREE_KARMA hooks placed ({ok}/7), on={free_karma}");
     }
 
     {
@@ -856,14 +948,6 @@ pub fn install(base: usize) {
         ));
         ok += u32::from(place(
             base,
-            "IsLockStateBlockingEntry",
-            IS_LOCK_STATE_BLOCKING_RVA,
-            &IS_LOCK_STATE_BLOCKING_ENTRY,
-            hook_is_lock_state_blocking as *const () as usize,
-            &ORIG_IS_LOCK_STATE_BLOCKING,
-        ));
-        ok += u32::from(place(
-            base,
             "SetVehicleDoorLockState",
             SET_VEHICLE_LOCK_STATE_RVA,
             &SET_VEHICLE_LOCK_STATE_ENTRY,
@@ -872,11 +956,35 @@ pub fn install(base: usize) {
         ));
         ok += u32::from(place(
             base,
-            "IsVehicleUnlockedForPed",
-            IS_VEHICLE_UNLOCKED_RVA,
-            &IS_VEHICLE_UNLOCKED_ENTRY,
-            hook_is_vehicle_unlocked as *const () as usize,
-            &ORIG_IS_VEH_UNLOCKED,
+            "CanPedEnterVehicle",
+            CAN_PED_ENTER_VEH_RVA,
+            &CAN_PED_ENTER_VEH_ENTRY,
+            hook_can_ped_enter_veh as *const () as usize,
+            &ORIG_CAN_PED_ENTER_VEH,
+        ));
+        ok += u32::from(place(
+            base,
+            "VehVolumeLockBit",
+            VEH_VOLUMELOCK_BIT_RVA,
+            &VEH_VOLUMELOCK_BIT_ENTRY,
+            hook_veh_volumelock_bit as *const () as usize,
+            &ORIG_VEH_VOLUMELOCK_BIT,
+        ));
+        ok += u32::from(place(
+            base,
+            "IsDoorUnlockedForPed",
+            IS_DOOR_UNLOCKED_FOR_PED_RVA,
+            &IS_DOOR_UNLOCKED_FOR_PED_ENTRY,
+            hook_is_door_unlocked_for_ped as *const () as usize,
+            &ORIG_IS_DOOR_UNLOCKED_FOR_PED,
+        ));
+        ok += u32::from(place(
+            base,
+            "IsPedLockedOutOfVehicle",
+            IS_PED_LOCKED_OUT_OF_VEH_RVA,
+            &IS_PED_LOCKED_OUT_OF_VEH_ENTRY,
+            hook_is_ped_locked_out_of_veh as *const () as usize,
+            &ORIG_IS_PED_LOCKED_OUT_OF_VEH,
         ));
         ok += u32::from(place(
             base,
@@ -1009,7 +1117,7 @@ pub fn install(base: usize) {
         PATCHES_READY.store(true, Ordering::Release);
         apply_patches();
         tracing::info!(
-            "mod: freeroam: FREE_COMBAT hooks placed ({ok}/41) + 2 live patches, on={free_combat}, kill_allies={kill_allies}, kill_essential={kill_essential}"
+            "mod: freeroam: FREE_COMBAT hooks placed ({ok}/43) + 2 live patches, on={free_combat}, steal_any_car={steal_any_car}, kill_allies={kill_allies}, kill_essential={kill_essential}"
         );
     }
 }
@@ -1275,6 +1383,128 @@ extern "C" fn hook_rel_break() {
     log_once(5, 0, format_args!("blocked permanent Relationship breakdown"));
 }
 
+extern "C" fn hook_rel_lock() {
+    // Live switch (Mod Settings): off = the game's own function, untouched.
+    if !FREE_KARMA_ON.load(Ordering::Relaxed) {
+        let o: extern "C" fn() = unsafe { std::mem::transmute(ORIG_REL_LOCK.load(Ordering::Acquire)) };
+        return o();
+    }
+    log_once(5, 1, format_args!("blocked permanent Relationship lock"));
+}
+
+/// Resolves the game's configured maximum positive Temperament (Reputation) value using the exact
+/// same config/tunable lookup as `CTemperamentData::ApplyTemperamentEvent` (`0x142848b81..0x142848bc2`).
+unsafe fn resolve_max_temperament(base: usize, mgr: usize) -> f32 {
+    let cfg: usize = unsafe { rd(mgr + MGR_CONFIG_OFF) };
+    let default_max = if cfg != 0 {
+        unsafe { rd::<f32>(cfg + CFG_TEMP_MAX_OFF) }
+    } else {
+        100.0
+    };
+    let mut max_val = default_max;
+    let tunable_ctx: usize = unsafe { rd(base + G_TUNABLE_CTX_RVA) };
+    if tunable_ctx != 0 {
+        let hash_fn: extern "C" fn(u32, u32) -> u32 =
+            unsafe { std::mem::transmute(base + TUNABLE_HASH_RVA) };
+        let salt_fn: extern "C" fn(u32, *mut u32) =
+            unsafe { std::mem::transmute(base + TUNABLE_SALT_RVA) };
+        let get_f32: extern "C" fn(u32, f32) -> f32 =
+            unsafe { std::mem::transmute(base + TUNABLE_GET_F32_RVA) };
+        let key_base = hash_fn(TEMP_TUNABLE_NS, TEMP_MAX_VALUE_HASH);
+        let ctx_id: u32 = unsafe { rd(tunable_ctx + 0x40) };
+        let mut salt: u32 = 0;
+        salt_fn(ctx_id, &mut salt);
+        max_val = get_f32(key_base.wrapping_add(salt), default_max);
+    }
+    if !max_val.is_finite() || max_val <= 0.0 {
+        100.0
+    } else {
+        max_val
+    }
+}
+
+/// Immediately resets Jason & Lucia's Relationship score to max (100, clearing broken/locked flags
+/// and phase-2 contribution meters) and resets every character's Reputation/Temperament in
+/// `g_TemperamentMgr` to max positive (clearing Irredeemable & lock flags).
+/// Returns `Some((old_rel_score, chars_updated, max_temp))` on success.
+pub fn reset_relationship_and_reputation_to_max() -> Option<(i32, usize, f32)> {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return None;
+    }
+    unsafe {
+        let mgr: usize = rd(base + G_TEMPERAMENT_MGR_RVA);
+        if mgr == 0 {
+            return None;
+        }
+        let old_score: i32 = rd(mgr + MGR_REL_SCORE_OFF);
+        let old_broken: u8 = rd(mgr + MGR_REL_BROKEN_OFF);
+        let old_locked: u8 = rd(mgr + MGR_REL_LOCKED_OFF);
+        wr::<u8>(mgr + MGR_REL_BROKEN_OFF, 0);
+        wr::<u8>(mgr + MGR_REL_LOCKED_OFF, 0);
+        if rd::<i32>(mgr + MGR_REL_MAX_OFF) < REL_SCORE_MAX {
+            wr::<i32>(mgr + MGR_REL_MAX_OFF, REL_SCORE_MAX);
+        }
+        if rd::<i32>(mgr + MGR_REL_MIN_OFF) > 0 {
+            wr::<i32>(mgr + MGR_REL_MIN_OFF, 0);
+        }
+        // Use the game's own Rel_SetScore so HUD/scripts/telemetry also refresh cleanly.
+        let orig_set = ORIG_REL_SET_SCORE.load(Ordering::Acquire);
+        if orig_set != 0 {
+            let set_fn: extern "C" fn(i32, u32) = std::mem::transmute(orig_set);
+            set_fn(REL_SCORE_MAX, 0);
+        } else {
+            wr::<i32>(mgr + MGR_REL_SCORE_OFF, REL_SCORE_MAX);
+        }
+        // Ensure both Jason (+0x180) and Lucia (+0x184) satisfy phase-2's dual-contribution check.
+        let get_thresh: extern "C" fn() -> i32 =
+            std::mem::transmute(base + REL_GET_PHASE2_THRESHOLD_RVA);
+        let thresh = get_thresh();
+        if thresh > 0 {
+            if rd::<i32>(mgr + MGR_REL_JASON_METER_OFF) < thresh {
+                wr::<i32>(mgr + MGR_REL_JASON_METER_OFF, thresh);
+            }
+            if rd::<i32>(mgr + MGR_REL_LUCIA_METER_OFF) < thresh {
+                wr::<i32>(mgr + MGR_REL_LUCIA_METER_OFF, thresh);
+            }
+        }
+
+        // Reset every character's Temperament/Reputation entry in g_TemperamentMgr's SwissTable.
+        let max_temp = resolve_max_temperament(base, mgr);
+        let bucket_count: u32 = rd(mgr + MGR_TEMP_BUCKETS_COUNT_OFF);
+        let buckets_ptr: usize = rd(mgr + MGR_TEMP_BUCKETS_PTR_OFF);
+        let mut updated = 0usize;
+        if buckets_ptr != 0 && bucket_count > 0 {
+            for b in 0..bucket_count.min(4096) as usize {
+                let bucket = buckets_ptr + b * 0x1710;
+                for slot in 0..16usize {
+                    let ctrl: u8 = rd(bucket + slot);
+                    if (ctrl & 0x80) == 0 {
+                        let slot_ptr = bucket + 0x10 + slot * 0x170;
+                        let char_hash: u32 = rd(slot_ptr);
+                        let entry = slot_ptr + 0x08;
+                        let old_val: f32 = rd(entry + TEMP_VALUE_OFF);
+                        let old_state: i32 = rd(entry + TEMP_STATE_OFF);
+                        wr::<f32>(entry + TEMP_VALUE_OFF, max_temp);
+                        wr::<i32>(entry + TEMP_STATE_OFF, 0);
+                        wr::<u8>(entry + TEMP_LOCKED_OFF, 0);
+                        updated += 1;
+                        tracing::info!(
+                            "mod: freeroam: reset reputation for {char_hash:#010x}: {old_val:.1} -> {max_temp:.1} (state {old_state} -> 0)"
+                        );
+                    }
+                }
+            }
+        }
+        KARMA_RESET_APPLIED.store(true, Ordering::Release);
+        let new_score: i32 = rd(mgr + MGR_REL_SCORE_OFF);
+        tracing::info!(
+            "mod: freeroam: reset Relationship & Reputation to positive max (rel {old_score} -> {new_score}, broken {old_broken}->0, locked {old_locked}->0, chars={updated}, max_temp={max_temp:.1})"
+        );
+        Some((old_score, updated, max_temp))
+    }
+}
+
 extern "C" fn hook_temp_save_load(save_data: usize) {
     // Live switch (Mod Settings): off = the game's own function, untouched.
     if !FREE_KARMA_ON.load(Ordering::Relaxed) {
@@ -1289,13 +1519,19 @@ extern "C" fn hook_temp_save_load(save_data: usize) {
     unsafe {
         let mgr: usize = rd(base + G_TEMPERAMENT_MGR_RVA);
         if mgr != 0 {
-            if rd::<u8>(mgr + MGR_REL_BROKEN_OFF) != 0 {
+            let broken = rd::<u8>(mgr + MGR_REL_BROKEN_OFF) != 0;
+            let locked = rd::<u8>(mgr + MGR_REL_LOCKED_OFF) != 0;
+            if broken || locked {
                 wr::<u8>(mgr + MGR_REL_BROKEN_OFF, 0);
+                wr::<u8>(mgr + MGR_REL_LOCKED_OFF, 0);
+                if rd::<i32>(mgr + MGR_REL_MAX_OFF) < REL_SCORE_MAX {
+                    wr::<i32>(mgr + MGR_REL_MAX_OFF, REL_SCORE_MAX);
+                }
                 let cur: i32 = rd(mgr + MGR_REL_SCORE_OFF);
                 if cur < 36 {
                     wr::<i32>(mgr + MGR_REL_SCORE_OFF, 36);
                 }
-                tracing::info!("mod: freeroam: cleared broken Relationship flag on save load");
+                tracing::info!("mod: freeroam: cleared broken/locked Relationship flags on save load");
             }
         }
         if save_data != 0 {
@@ -1313,6 +1549,7 @@ extern "C" fn hook_temp_save_load(save_data: usize) {
                         let mut changed = false;
                         if old_state == TEMP_STATE_IRREDEEMABLE {
                             wr::<i32>(entry + TEMP_STATE_OFF, 0);
+                            wr::<u8>(entry + TEMP_LOCKED_OFF, 0);
                             changed = true;
                         }
                         if old_val < 0.0 {
@@ -1860,14 +2097,23 @@ fn is_combat_volumelock_bit(bit: u32) -> bool {
     word < COMBAT_VOLUMELOCK_MASK.len() && (lock_mask(word) & (1u32 << (bit & 31))) != 0
 }
 
+#[inline]
+fn is_vehicle_theft_volumelock_bit(bit: u32) -> bool {
+    let word = (bit >> 5) as usize;
+    word < VEHICLE_THEFT_VOLUMELOCK_MASK.len()
+        && (VEHICLE_THEFT_VOLUMELOCK_MASK[word] & (1u32 << (bit & 31))) != 0
+}
+
 extern "C" fn hook_volumelock_check_mask(
     pos: usize,
     entity_id: u32,
     mask_ptr: *const [u32; 3],
     item: usize,
 ) -> u8 {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+    let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
+    let steal_on = STEAL_ANY_CAR_ON.load(Ordering::Relaxed);
+    // Live switches (Mod Settings): off = the game's own function, untouched.
+    if !combat_on && !steal_on {
         let o: extern "C" fn(usize, u32, *const [u32; 3], usize) -> u8 = unsafe { std::mem::transmute(ORIG_VOLUMELOCK_MASK.load(Ordering::Acquire)) };
         return o(pos, entity_id, mask_ptr, item);
     }
@@ -1881,15 +2127,20 @@ extern "C" fn hook_volumelock_check_mask(
     if !unsafe { is_local_player_id(base, entity_id) } {
         return res;
     }
-    if calm_zone_for(pos, entity_id) {
+    if combat_on && calm_zone_for(pos, entity_id) {
         log_once(21, 0xca1a, format_args!("lifted a calm zone's item/weapon locks for player"));
         return 0;
     }
     let mask = unsafe { *mask_ptr };
+    let strip = if combat_on {
+        [lock_mask(0), lock_mask(1), lock_mask(2)]
+    } else {
+        VEHICLE_THEFT_VOLUMELOCK_MASK
+    };
     let filtered = [
-        mask[0] & !lock_mask(0),
-        mask[1] & !lock_mask(1),
-        mask[2] & !lock_mask(2),
+        mask[0] & !strip[0],
+        mask[1] & !strip[1],
+        mask[2] & !strip[2],
     ];
     if filtered != mask {
         let key = mask[0] ^ mask[1].rotate_left(7) ^ mask[2].rotate_left(13);
@@ -1897,7 +2148,7 @@ extern "C" fn hook_volumelock_check_mask(
             21,
             key,
             format_args!(
-                "bypassed VolumeLock item/weapon mask [{:#x}, {:#x}, {:#x}] for player",
+                "bypassed VolumeLock item/weapon/vehicle mask [{:#x}, {:#x}, {:#x}] for player",
                 mask[0], mask[1], mask[2]
             ),
         );
@@ -1919,8 +2170,10 @@ extern "C" fn hook_volumelock_check_mask(
 }
 
 extern "C" fn hook_volumelock_check_bit(pos: usize, entity_id: u32, bit: u32) -> u8 {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+    let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
+    let steal_on = STEAL_ANY_CAR_ON.load(Ordering::Relaxed);
+    // Live switches (Mod Settings): off = the game's own function, untouched.
+    if !combat_on && !steal_on {
         let o: extern "C" fn(usize, u32, u32) -> u8 = unsafe { std::mem::transmute(ORIG_VOLUMELOCK_BIT.load(Ordering::Acquire)) };
         return o(pos, entity_id, bit);
     }
@@ -1934,7 +2187,7 @@ extern "C" fn hook_volumelock_check_bit(pos: usize, entity_id: u32, bit: u32) ->
     if !unsafe { is_local_player_id(base, entity_id) } {
         return res;
     }
-    if is_combat_volumelock_bit(bit) {
+    if (combat_on && is_combat_volumelock_bit(bit)) || (steal_on && is_vehicle_theft_volumelock_bit(bit)) {
         log_once(
             23,
             bit,
@@ -1942,7 +2195,7 @@ extern "C" fn hook_volumelock_check_bit(pos: usize, entity_id: u32, bit: u32) ->
         );
         return 0;
     }
-    if calm_zone_for(pos, entity_id) {
+    if combat_on && calm_zone_for(pos, entity_id) {
         log_once(24, bit, format_args!("lifted calm-zone VolumeLock bit {bit:#x} for player"));
         return 0;
     }
@@ -2052,7 +2305,7 @@ unsafe fn clear_player_combat_restrictions(base: usize) {
     let flags = get_flags(ped_id);
     if flags != 0 {
         unsafe {
-            let pairs: [(usize, u8, u32, &str); 8] = [
+            let pairs: [(usize, u8, u32, &str); 10] = [
                 (0x13, 0x02, 0x13, "CPedFlags +0x13 bit 1 (no weapon use)"),
                 (0x9f, 0x02, 0x9f, "CPedFlags +0x9f bit 1 (no weapon use reset)"),
                 (0x58, 0x10, 0x58, "CPedFlags +0x58 bit 4 (weapon-equip ban)"),
@@ -2061,6 +2314,8 @@ unsafe fn clear_player_combat_restrictions(base: usize) {
                 (0xed, 0x04, 0xed, "CPedFlags +0xed bit 2 (DisableWeaponUse reset)"),
                 (0x6f, 0x80, 0x6f, "CPedFlags +0x6f bit 7 (cannot steal vehicles)"),
                 (0xfb, 0x80, 0xfb, "CPedFlags +0xfb bit 7 (cannot steal vehicles reset)"),
+                (0x8d, 0x10, 0x8d, "CPedFlags +0x8d bit 4 (cannot break into locked vehicles)"),
+                (0x119, 0x10, 0x119, "CPedFlags +0x119 bit 4 (cannot break into locked vehicles reset)"),
             ];
             for (off, bit, key, label) in pairs {
                 let v: u8 = rd(flags + off);
@@ -2115,13 +2370,44 @@ unsafe fn clear_player_combat_restrictions(base: usize) {
     }
 }
 
+/// Clears only the vehicle-theft `CPedFlags` bits (`+0x6f`/`+0xfb` bit 7 and `+0x8d`/`+0x119` bit 4)
+/// for the local player.
+unsafe fn clear_player_vehicle_theft_flags(base: usize) {
+    let player = unsafe { local_player_ped(base) };
+    if player == 0 {
+        return;
+    }
+    let ped_id: u32 = unsafe { rd(player + ENTITY_ID_OFF) };
+    let get_flags: extern "C" fn(u32) -> usize =
+        unsafe { std::mem::transmute(base + GET_PED_FLAGS_COMP_RVA) };
+    let flags = get_flags(ped_id);
+    if flags != 0 {
+        unsafe {
+            for (off, bit, key, label) in [
+                (0x6fusize, 0x80u8, 0x6fu32, "CPedFlags +0x6f bit 7 (cannot steal vehicles)"),
+                (0xfbusize, 0x80u8, 0xfbu32, "CPedFlags +0xfb bit 7 (cannot steal vehicles reset)"),
+                (0x8dusize, 0x10u8, 0x8du32, "CPedFlags +0x8d bit 4 (cannot break into locked vehicles)"),
+                (0x119usize, 0x10u8, 0x119u32, "CPedFlags +0x119 bit 4 (cannot break into locked vehicles reset)"),
+            ] {
+                let v: u8 = rd(flags + off);
+                if (v & bit) != 0 {
+                    wr(flags + off, v & !bit);
+                    log_once(32, key, format_args!("cleared {label} for player"));
+                }
+            }
+        }
+    }
+}
+
 /// Hooks `0x1440f3260` (the single callback inside `CPlayerVolumeLockState::Update`
 /// at `0x1440f2e00` that populates `[CPlayerInfo + 0x1080] + 0x18..+0x24`).
 /// Stripping combat/weapon/vehicle-theft bits here cleanly covers ALL 111+ inlined
 /// direct readers across the binary AND stops enter/exit events from firing.
 extern "C" fn hook_volumelock_accumulate(ctx: usize, volume: usize) -> u8 {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+    let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
+    let steal_on = STEAL_ANY_CAR_ON.load(Ordering::Relaxed);
+    // Live switches (Mod Settings): off = the game's own function, untouched.
+    if !combat_on && !steal_on {
         let o: extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(ORIG_VOLUMELOCK_ACCUM.load(Ordering::Acquire)) };
         return o(ctx, volume);
     }
@@ -2129,7 +2415,11 @@ extern "C" fn hook_volumelock_accumulate(ctx: usize, volume: usize) -> u8 {
         unsafe { std::mem::transmute(ORIG_VOLUMELOCK_ACCUM.load(Ordering::Acquire)) };
     let ret = orig(ctx, volume);
     let base = BASE.load(Ordering::Acquire);
-    unsafe { clear_player_combat_restrictions(base) };
+    if combat_on {
+        unsafe { clear_player_combat_restrictions(base) };
+    } else {
+        unsafe { clear_player_vehicle_theft_flags(base) };
+    }
     if ctx == 0 {
         return ret;
     }
@@ -2142,10 +2432,16 @@ extern "C" fn hook_volumelock_accumulate(ctx: usize, volume: usize) -> u8 {
                 rd::<u32>(mask_ptr + 8),
             ];
             if raw != [0, 0, 0] {
-                let cleaned = if LIFT_CALM_ZONES.load(Ordering::Relaxed) && is_calm_zone_mask(raw) {
+                let cleaned = if combat_on && LIFT_CALM_ZONES.load(Ordering::Relaxed) && is_calm_zone_mask(raw) {
                     [0, 0, 0]
-                } else {
+                } else if combat_on {
                     [raw[0] & !lock_mask(0), raw[1] & !lock_mask(1), raw[2] & !lock_mask(2)]
+                } else {
+                    [
+                        raw[0] & !VEHICLE_THEFT_VOLUMELOCK_MASK[0],
+                        raw[1] & !VEHICLE_THEFT_VOLUMELOCK_MASK[1],
+                        raw[2] & !VEHICLE_THEFT_VOLUMELOCK_MASK[2],
+                    ]
                 };
                 let key = raw[0] ^ raw[1].rotate_left(7) ^ raw[2].rotate_left(13);
                 if cleaned != raw {
@@ -2177,8 +2473,10 @@ extern "C" fn hook_volumelock_accumulate(ctx: usize, volume: usize) -> u8 {
 }
 
 extern "C" fn hook_volumelock_spatial(pos: usize, bit: u32) -> u8 {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+    let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
+    let steal_on = STEAL_ANY_CAR_ON.load(Ordering::Relaxed);
+    // Live switches (Mod Settings): off = the game's own function, untouched.
+    if !combat_on && !steal_on {
         let o: extern "C" fn(usize, u32) -> u8 = unsafe { std::mem::transmute(ORIG_VOLUMELOCK_SPATIAL.load(Ordering::Acquire)) };
         return o(pos, bit);
     }
@@ -2190,11 +2488,11 @@ extern "C" fn hook_volumelock_spatial(pos: usize, bit: u32) -> u8 {
     }
     let base = BASE.load(Ordering::Acquire);
     if unsafe { pos_near_local_player(base, pos) } {
-        if is_combat_volumelock_bit(bit) {
+        if (combat_on && is_combat_volumelock_bit(bit)) || (steal_on && is_vehicle_theft_volumelock_bit(bit)) {
             log_once(29, bit, format_args!("bypassed spatial VolumeLock bit {bit:#x} near player"));
             return 0;
         }
-        if calm_zone_at(pos) {
+        if combat_on && calm_zone_at(pos) {
             log_once(29, bit | 0x1000, format_args!("lifted calm-zone spatial VolumeLock bit {bit:#x} near player"));
             return 0;
         }
@@ -2203,8 +2501,8 @@ extern "C" fn hook_volumelock_spatial(pos: usize, bit: u32) -> u8 {
 }
 
 extern "C" fn hook_can_steal_vehicle(ped: usize, veh: usize) -> u8 {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
+    // Live switches (Mod Settings): off = the game's own function, untouched.
+    if !steal_any_car_active() {
         let o: extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(ORIG_CAN_STEAL_VEH.load(Ordering::Acquire)) };
         return o(ped, veh);
     }
@@ -2214,32 +2512,8 @@ extern "C" fn hook_can_steal_vehicle(ped: usize, veh: usize) -> u8 {
         let ped_id: u32 = unsafe { rd(ped + ENTITY_ID_OFF) };
         if unsafe { is_local_player_id(base, ped_id) } {
             is_player = true;
-            unsafe { unlock_neighborhood_vehicle(base, veh) };
-            let get_flags: extern "C" fn(u32) -> usize =
-                unsafe { std::mem::transmute(base + GET_PED_FLAGS_COMP_RVA) };
-            let flags = get_flags(ped_id);
-            if flags != 0 {
-                unsafe {
-                    let f6f: u8 = rd(flags + 0x6f);
-                    let ffb: u8 = rd(flags + 0xfb);
-                    if (f6f & 0x80) != 0 {
-                        wr(flags + 0x6f, f6f & !0x80);
-                        log_once(
-                            30,
-                            0x6f,
-                            format_args!("cleared CPedFlags +0x6f bit 7 (cannot steal vehicles) for player"),
-                        );
-                    }
-                    if (ffb & 0x80) != 0 {
-                        wr(flags + 0xfb, ffb & !0x80);
-                        log_once(
-                            30,
-                            0xfb,
-                            format_args!("cleared CPedFlags +0xfb bit 7 (cannot steal vehicles reset) for player"),
-                        );
-                    }
-                }
-            }
+            unsafe { make_hard_locked_vehicle_stealable(base, veh) };
+            unsafe { clear_player_vehicle_theft_flags(base) };
         }
     }
 
@@ -2267,9 +2541,12 @@ extern "C" fn hook_can_steal_vehicle(ped: usize, veh: usize) -> u8 {
     res
 }
 
-/// If `veh` has the neighborhood anti-theft lock (`eVehicleLockState == 20` / `0x14`),
-/// switches it to `CARLOCK_UNLOCKED` (1) so the player can enter & steal it.
-unsafe fn unlock_neighborhood_vehicle(base: usize, veh: usize) {
+/// Converts ONLY hard-locked vehicles (`CARLOCK_LOCKED = 2`, `CARLOCK_LOCKOUT_PLAYER_ONLY = 3`,
+/// `CARLOCK_CANNOT_ENTER = 10`, or per-door `11` with doors in `{2, 3, 10}`) into vanilla
+/// `CARLOCK_CAN_BE_BROKEN_INTO = 7` so the player can steal them using GTA 6's normal vanilla
+/// break-in, missing-key, and steal-vehicle minigame. Never touches `5`, `7`, `20`, unlocked
+/// vehicles, or anti-theft/immobilizer bits.
+unsafe fn make_hard_locked_vehicle_stealable(base: usize, veh: usize) {
     let veh_aligned = veh & !0xf;
     if veh_aligned == 0 || unsafe { rd::<u8>(veh_aligned + ENTITY_TYPE_OFF) } != ENTITY_TYPE_VEHICLE {
         return;
@@ -2278,13 +2555,42 @@ unsafe fn unlock_neighborhood_vehicle(base: usize, veh: usize) {
     let get_vc: extern "C" fn(u32) -> usize =
         unsafe { std::mem::transmute(base + GET_VEHICLE_COMP_RVA) };
     let vc = get_vc(veh_id);
-    if vc != 0 && unsafe { rd::<u32>(vc + 0xf4c) } == CARLOCK_NEIGHBORHOOD {
-        unsafe { wr::<u32>(vc + 0xf4c, CARLOCK_UNLOCKED) };
-        log_once(
-            38,
-            veh_id & 0x1ffff,
-            format_args!("unlocked neighborhood vehicle (veh_id={veh_id:#x}, lock_state 20 -> 1)"),
-        );
+    if vc != 0 {
+        let cur: u32 = unsafe { rd(vc + 0xf4c) };
+        if is_hard_locked_state(cur) {
+            let set_lock: extern "C" fn(usize, u32, u8, u8) =
+                unsafe { std::mem::transmute(ORIG_SET_VEH_LOCK_STATE.load(Ordering::Acquire)) };
+            // Calling the original setter with `7` updates `[vc+0xf4c]` AND arms the vanilla
+            // anti-theft/immobilizer bit (`0x2000`) so the steal minigame / missing key fires.
+            set_lock(vc, CARLOCK_CAN_BE_BROKEN_INTO, 1, 0);
+            log_once(
+                38,
+                (cur << 20) ^ (veh_id & 0x1ffff),
+                format_args!("converted hard-locked vehicle to vanilla stealable (veh_id={veh_id:#x}, lock_state {cur} -> 7)"),
+            );
+        } else if cur == CARLOCK_PER_DOOR {
+            let get_doors: extern "C" fn(u32) -> usize =
+                unsafe { std::mem::transmute(base + GET_VEHICLE_DOORS_COMP_RVA) };
+            let doors = get_doors(veh_id);
+            if doors != 0 {
+                let count: i32 = unsafe { rd(doors + 0x24) };
+                let arr: usize = unsafe { rd(doors + 0x30) };
+                if arr != 0 && count > 0 {
+                    for i in 0..count.min(32) as usize {
+                        let door = arr + i * 0xc0;
+                        let dlock: u32 = unsafe { rd(door + 0x40) };
+                        if is_hard_locked_state(dlock) {
+                            unsafe { wr::<u32>(door + 0x40, CARLOCK_CAN_BE_BROKEN_INTO) };
+                            log_once(
+                                38,
+                                (dlock << 20) ^ (veh_id & 0x1ffff) ^ 0x1000_0000,
+                                format_args!("converted hard-locked door to vanilla stealable (veh_id={veh_id:#x}, door_lock {dlock} -> 7)"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2460,69 +2766,115 @@ extern "C" fn hook_can_attack_target(
     reason
 }
 
-extern "C" fn hook_is_lock_state_blocking(
-    veh: usize,
-    lock_state: u32,
-    ped: usize,
-    flag: u8,
-) -> u8 {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
-        let o: extern "C" fn(usize, u32, usize, u8) -> u8 = unsafe { std::mem::transmute(ORIG_IS_LOCK_STATE_BLOCKING.load(Ordering::Acquire)) };
-        return o(veh, lock_state, ped, flag);
+extern "C" fn hook_set_vehicle_lock_state(veh_comp: usize, lock_state: u32, flag: u8, skip_door_copy: u8) {
+    // Live switches (Mod Settings): off = the game's own function, untouched.
+    if !steal_any_car_active() {
+        let o: extern "C" fn(usize, u32, u8, u8) = unsafe { std::mem::transmute(ORIG_SET_VEH_LOCK_STATE.load(Ordering::Acquire)) };
+        return o(veh_comp, lock_state, flag, skip_door_copy);
     }
-    let base = BASE.load(Ordering::Acquire);
-    if lock_state == CARLOCK_NEIGHBORHOOD {
-        let for_player = ped == 0
-            || unsafe { is_local_player_id(base, rd::<u32>(ped + ENTITY_ID_OFF)) };
-        if for_player {
-            unsafe { unlock_neighborhood_vehicle(base, veh) };
-            log_once(
-                39,
-                CARLOCK_NEIGHBORHOOD,
-                format_args!("bypassed IsLockStateBlockingEntry for neighborhood lock_state=20"),
-            );
-            return 0;
-        }
-    }
-    let orig: extern "C" fn(usize, u32, usize, u8) -> u8 =
-        unsafe { std::mem::transmute(ORIG_IS_LOCK_STATE_BLOCKING.load(Ordering::Acquire)) };
-    orig(veh, lock_state, ped, flag)
-}
-
-extern "C" fn hook_set_vehicle_lock_state(veh_comp: usize, lock_state: u32, flag: u8) {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
-        let o: extern "C" fn(usize, u32, u8) = unsafe { std::mem::transmute(ORIG_SET_VEH_LOCK_STATE.load(Ordering::Acquire)) };
-        return o(veh_comp, lock_state, flag);
-    }
-    let effective = if lock_state == CARLOCK_NEIGHBORHOOD {
+    // Preserve vanilla break-in/minigame lock states (5, 7, 20) and unlocked states untouched.
+    // Only convert hard-locked states (2, 3, 10) into vanilla `7` (`CARLOCK_CAN_BE_BROKEN_INTO`).
+    let effective = if is_hard_locked_state(lock_state) {
         log_once(
             40,
-            CARLOCK_NEIGHBORHOOD,
-            format_args!("downgraded SetVehicleDoorLockState(20 -> 1) on neighborhood vehicle"),
+            lock_state,
+            format_args!("converted SetVehicleDoorLockState({lock_state} -> 7) for vanilla break-in stealing"),
         );
-        CARLOCK_UNLOCKED
+        CARLOCK_CAN_BE_BROKEN_INTO
     } else {
         lock_state
     };
-    let orig: extern "C" fn(usize, u32, u8) =
+    let orig: extern "C" fn(usize, u32, u8, u8) =
         unsafe { std::mem::transmute(ORIG_SET_VEH_LOCK_STATE.load(Ordering::Acquire)) };
-    orig(veh_comp, effective, flag);
+    orig(veh_comp, effective, flag, skip_door_copy);
 }
 
-extern "C" fn hook_is_vehicle_unlocked(veh: usize, ped: usize) -> u8 {
-    // Live switch (Mod Settings): off = the game's own function, untouched.
-    if !FREE_COMBAT_ON.load(Ordering::Relaxed) {
-        let o: extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(ORIG_IS_VEH_UNLOCKED.load(Ordering::Acquire)) };
-        return o(veh, ped);
+extern "C" fn hook_can_ped_enter_veh(
+    veh_comp: usize,
+    ped: usize,
+    allow_hard_lock: u8,
+    allow_break_in: u8,
+) -> u8 {
+    let orig: extern "C" fn(usize, usize, u8, u8) -> u8 =
+        unsafe { std::mem::transmute(ORIG_CAN_PED_ENTER_VEH.load(Ordering::Acquire)) };
+    if !steal_any_car_active() {
+        return orig(veh_comp, ped, allow_hard_lock, allow_break_in);
     }
     let base = BASE.load(Ordering::Acquire);
-    if veh != 0 && ped != 0 && unsafe { is_local_player_id(base, rd::<u32>(ped + ENTITY_ID_OFF)) } {
-        unsafe { unlock_neighborhood_vehicle(base, veh) };
+    if veh_comp != 0
+        && ped != 0
+        && unsafe { is_local_player_id(base, rd::<u32>(ped + ENTITY_ID_OFF)) }
+    {
+        let veh: usize = unsafe { rd(veh_comp + 0x8) };
+        unsafe { make_hard_locked_vehicle_stealable(base, veh) };
     }
+    orig(veh_comp, ped, allow_hard_lock, allow_break_in)
+}
+
+extern "C" fn hook_veh_volumelock_bit(entity: usize, bit: u32, ped: usize) -> u8 {
+    let orig: extern "C" fn(usize, u32, usize) -> u8 =
+        unsafe { std::mem::transmute(ORIG_VEH_VOLUMELOCK_BIT.load(Ordering::Acquire)) };
+    let combat_on = FREE_COMBAT_ON.load(Ordering::Relaxed);
+    let steal_on = steal_any_car_active();
+    if !combat_on && !steal_on {
+        return orig(entity, bit, ped);
+    }
+    let res = orig(entity, bit, ped);
+    if res == 0 || ped == 0 {
+        return res;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    if !unsafe { is_local_player_id(base, rd::<u32>(ped + ENTITY_ID_OFF)) } {
+        return res;
+    }
+    let bypass = (steal_on && matches!(bit, 0x12 | 0x13 | 0x14 | 0x15 | 0x53))
+        || (combat_on && bit == 0x09);
+    if bypass {
+        log_once(
+            39,
+            bit,
+            format_args!("bypassed vehicle VolumeLock bit {bit:#x} for player (vanilla stealing enabled)"),
+        );
+        return 0;
+    }
+    res
+}
+
+extern "C" fn hook_is_door_unlocked_for_ped(veh_comp: usize, ped: usize, lock_state: u32) -> u8 {
+    let orig: extern "C" fn(usize, usize, u32) -> u8 =
+        unsafe { std::mem::transmute(ORIG_IS_DOOR_UNLOCKED_FOR_PED.load(Ordering::Acquire)) };
+    if !steal_any_car_active() {
+        return orig(veh_comp, ped, lock_state);
+    }
+    let base = BASE.load(Ordering::Acquire);
+    let mut effective_lock = lock_state;
+    if veh_comp != 0
+        && ped != 0
+        && unsafe { is_local_player_id(base, rd::<u32>(ped + ENTITY_ID_OFF)) }
+        && (is_hard_locked_state(lock_state) || lock_state == CARLOCK_PER_DOOR)
+    {
+        let veh: usize = unsafe { rd(veh_comp + 0x8) };
+        unsafe { make_hard_locked_vehicle_stealable(base, veh) };
+        if is_hard_locked_state(lock_state) {
+            effective_lock = CARLOCK_CAN_BE_BROKEN_INTO;
+        }
+    }
+    orig(veh_comp, ped, effective_lock)
+}
+
+extern "C" fn hook_is_ped_locked_out_of_veh(veh: usize, ped: usize) -> u8 {
     let orig: extern "C" fn(usize, usize) -> u8 =
-        unsafe { std::mem::transmute(ORIG_IS_VEH_UNLOCKED.load(Ordering::Acquire)) };
+        unsafe { std::mem::transmute(ORIG_IS_PED_LOCKED_OUT_OF_VEH.load(Ordering::Acquire)) };
+    if !steal_any_car_active() {
+        return orig(veh, ped);
+    }
+    let base = BASE.load(Ordering::Acquire);
+    if ped != 0 && unsafe { is_local_player_id(base, rd::<u32>(ped + ENTITY_ID_OFF)) } {
+        if veh != 0 {
+            unsafe { make_hard_locked_vehicle_stealable(base, veh) };
+        }
+        return 0;
+    }
     orig(veh, ped)
 }
 
@@ -3483,9 +3835,9 @@ extern "C" fn hook_lock_on_score(targeting: usize, target: usize, flags_ptr: usi
     orig(targeting, target, flags_ptr)
 }
 
-/// The four switches in the "Classic Mode" tab of Mod Settings (choices kept in mods.ini).
+/// The Classic Mode switches & actions in Pause Menu > Mod Settings (choices kept in mods.ini).
 fn register_switches() {
-    use bbc_mods::switches::{Switch, register};
+    use bbc_mods::switches::{Choice, Switch, register, register_choice};
     let group = "Classic Mode";
     register(Switch {
         group,
@@ -3497,6 +3849,14 @@ fn register_switches() {
             FREE_COMBAT_ON.store(on, Ordering::Release);
             apply_patches();
         },
+    });
+    register(Switch {
+        group,
+        key: "classic_mode.steal_any_car",
+        label: "Steal any car",
+        help: "Steal any vehicle using vanilla GTA 6 break-in/minigame mechanics, including neighborhood and locked cars (also active with Free combat).",
+        get: || STEAL_ANY_CAR_ON.load(Ordering::Acquire),
+        set: |on| STEAL_ANY_CAR_ON.store(on, Ordering::Release),
     });
     register(Switch {
         group,
@@ -3524,5 +3884,34 @@ fn register_switches() {
         help: "No negative reputation or relationship changes from what you do.",
         get: || FREE_KARMA_ON.load(Ordering::Acquire),
         set: |on| FREE_KARMA_ON.store(on, Ordering::Release),
+    });
+    register_choice(Choice {
+        group,
+        key: "classic_mode.reset_karma",
+        label: "Reset relationship & karma",
+        help: "Press Left/Right to max Jason & Lucia's relationship (100/100) and reset all reputation/temperament stats to positive max.",
+        values: || {
+            let base = BASE.load(Ordering::Acquire);
+            let status = if base != 0 {
+                if let Some((_, score)) = unsafe { current_rel_score(base) } {
+                    if KARMA_RESET_APPLIED.load(Ordering::Acquire) {
+                        format!("Maxed (Rel {score}/100)")
+                    } else {
+                        format!("Rel {score}/100 (Ready)")
+                    }
+                } else {
+                    "Ready".to_string()
+                }
+            } else {
+                "Ready".to_string()
+            };
+            vec![status, "Apply Positive / Max Now".to_string()]
+        },
+        get: || 0,
+        set: |idx| {
+            if idx == 1 {
+                let _ = reset_relationship_and_reputation_to_max();
+            }
+        },
     });
 }

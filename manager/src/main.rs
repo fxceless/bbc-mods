@@ -307,6 +307,7 @@ fn start_scripts(root: &Path) -> Vec<String> {
                     let l = n.to_ascii_lowercase();
                     !l.starts_with("configure")
                         && !l.starts_with("import-cache")
+                        && !l.starts_with("update-from-old-folder")
                         && !l.contains("defender")
                         && !l.contains("runasadmin")
                 })
@@ -1407,7 +1408,7 @@ fn restore_backup(layout: &Layout) -> Result<(), String> {
     Ok(())
 }
 
-/// Returns true for user data & mod files that MUST be preserved when updating LARP in place.
+/// Returns true for user data & mod files that MUST NEVER be overwritten when updating LARP in place.
 fn is_preserved_on_larp_update(rel: &Path) -> bool {
     let s = rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
     let first = s.split('/').next().unwrap_or("");
@@ -1415,8 +1416,6 @@ fn is_preserved_on_larp_update(rel: &Path) -> bool {
         first,
         "mods.ini"
             | "character-swap.ini"
-            | "options.ini"
-            | "controls.ini"
             | "game-dir.txt"
             | "custom-radios"
             | "mods"
@@ -1427,6 +1426,380 @@ fn is_preserved_on_larp_update(rel: &Path) -> bool {
     ) || s == format!("bin/{LOADER_DLL}")
         || s == format!("bin/{PAYLOAD_DLL}")
         || s.starts_with("bin/mods/")
+}
+
+/// Returns true for user-editable config & launch wrapper files that should be kept if they
+/// already exist in the player's folder, and extracted from the update zip only if missing.
+fn is_preserved_if_existing_on_larp_update(rel: &Path) -> bool {
+    let s = rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    matches!(
+        s.as_str(),
+        "options.ini" | "controls.ini" | "series-x.cmd" | "series-s.cmd" | "start.cmd"
+    )
+}
+
+/// Strips a `#` comment outside single/double quotes on a PowerShell line.
+fn strip_ps_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'`' && in_double && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if b == b'\'' && !in_double {
+            in_single = !in_single;
+        } else if b == b'"' && !in_single {
+            in_double = !in_double;
+        } else if b == b'#' && !in_single && !in_double {
+            return &line[..i];
+        }
+        i += 1;
+    }
+    line
+}
+
+/// Parses an active `$env:NAME = EXPR` assignment, returning `(NAME_UPPER, trimmed_expr)`.
+fn parse_ps_env_assignment(line: &str) -> Option<(String, String)> {
+    let code = strip_ps_comment(line).trim();
+    if code.len() < 6 || !code[..5].eq_ignore_ascii_case("$env:") {
+        return None;
+    }
+    let rest = &code[5..];
+    let eq = rest.find('=')?;
+    let name = rest[..eq].trim();
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
+    }
+    let expr = rest[eq + 1..].trim();
+    if expr.is_empty() {
+        return None;
+    }
+    Some((name.to_ascii_uppercase(), expr.to_string()))
+}
+
+/// Parses a commented-out `# $env:NAME = ...` line, returning `NAME_UPPER`.
+fn parse_ps_commented_env_name(line: &str) -> Option<String> {
+    let t = line.trim_start();
+    if !t.starts_with('#') {
+        return None;
+    }
+    let inner = t.trim_start_matches('#').trim_start();
+    parse_ps_env_assignment(inner).map(|(name, _)| name)
+}
+
+fn normalize_ps_expr(expr: &str) -> String {
+    let t = expr.trim();
+    if t.len() >= 2 && ((t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"'))) {
+        let inner = &t[1..t.len() - 1];
+        if !inner.contains('$') && !inner.contains('`') {
+            return format!("'{inner}'");
+        }
+    }
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Standard dynamic path/options plumbing lines in stock `bin/launch.ps1` whose upstream formula
+/// should not override a newer script unless the user replaced them with a custom hardcoded value.
+fn is_stock_plumbing_env(name_upper: &str, expr: &str) -> bool {
+    if !matches!(
+        name_upper,
+        "LARP_CACHE_DIR" | "LARP_DATA_DIR" | "LARP_DLSS_PATH" | "LARP_FSR_PATH" | "LARP_FRAME_RATE"
+    ) {
+        return false;
+    }
+    let low = expr.to_ascii_lowercase();
+    low.contains("$here") || low.contains("$bin") || low.contains("$opt")
+}
+
+/// Extracts quoted literal tokens from a `$args_ = @(...)` line so inline user flags (e.g.
+/// `'--fullscreen'`, `'-noVignette'`) are detected even when edited directly into `$args_ = @(...)`.
+fn extract_args_array_literals(line: &str) -> Vec<String> {
+    let code = strip_ps_comment(line).trim();
+    let low = code.to_ascii_lowercase();
+    if !low.starts_with("$args_") {
+        return Vec::new();
+    }
+    let Some(open) = code.find("@(") else { return Vec::new() };
+    let Some(close) = code[open + 2..].rfind(')') else { return Vec::new() };
+    let body = &code[open + 2..open + 2 + close];
+    let mut out = Vec::new();
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' || b == b'"' {
+            let q = b;
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'`' && q == b'"' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == q {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push(body[start..i].to_string());
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn normalize_ps_code_line(line: &str) -> String {
+    strip_ps_comment(line).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_ps_env_clear_line(code_low: &str) -> bool {
+    code_low.contains("get-childitem") && code_low.contains("env:larp_") && code_low.contains("remove-item")
+}
+
+fn is_ps_double_dash_args_line(code_low: &str) -> bool {
+    code_low.contains("$args_") && code_low.contains("+=") && (code_low.contains("'--'") || code_low.contains("\"--\""))
+}
+
+/// Smart-merges a player's existing `bin/launch.ps1` customizations (fullscreen/borderless, HDR,
+/// MFGUnlocker, preload threads, removed vignette / custom title args, overridden or commented
+/// stock toggles, commented-out `LARP_*` env clear) into an updated upstream `bin/launch.ps1`.
+/// Idempotent across repeated updates.
+fn merge_launch_ps1(old_text: &str, new_text: &str) -> String {
+    let eol = if new_text.contains("\r\n") { "\r\n" } else { "\n" };
+
+    // 1. Catalog stock active $env:, $args_ +=, and $args_ = @(...) tokens in the new script.
+    let mut new_envs: HashMap<String, String> = HashMap::new();
+    let mut new_args_lines: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut new_args_array_tokens: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for line in new_text.lines() {
+        if let Some((name, expr)) = parse_ps_env_assignment(line) {
+            new_envs.insert(name, expr);
+        }
+        let norm = normalize_ps_code_line(line);
+        let low = norm.to_ascii_lowercase();
+        if low.contains("$args_") && low.contains("+=") {
+            new_args_lines.insert(low.clone());
+        }
+        for tok in extract_args_array_literals(line) {
+            new_args_array_tokens.insert(normalize_ps_expr(&tok));
+        }
+    }
+
+    // 2. Inspect the old script for user customizations.
+    let mut old_active_envs: Vec<(String, String, String)> = Vec::new();
+    let mut old_commented_envs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut old_has_active_env_clear = false;
+    let mut old_has_commented_env_clear = false;
+    let mut old_has_active_skip_iis = false;
+    let mut old_has_commented_skip_iis = false;
+    let mut after_double_dash = false;
+    let mut pre_args: Vec<String> = Vec::new();
+    let mut post_args: Vec<String> = Vec::new();
+    let mut seen_custom_args: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for line in old_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            if let Some(name) = parse_ps_commented_env_name(trimmed) {
+                old_commented_envs.insert(name);
+            }
+            let inner_low = trimmed.trim_start_matches('#').trim().to_ascii_lowercase();
+            if is_ps_env_clear_line(&inner_low) {
+                old_has_commented_env_clear = true;
+            }
+            if inner_low.contains("-skiptoiis") {
+                old_has_commented_skip_iis = true;
+            }
+            continue;
+        }
+
+        if let Some((name, expr)) = parse_ps_env_assignment(trimmed) {
+            // Keep the last assignment if the same variable appears more than once.
+            old_active_envs.retain(|(n, _, _)| n != &name);
+            old_active_envs.push((name, expr, trimmed.to_string()));
+            continue;
+        }
+
+        let norm = normalize_ps_code_line(trimmed);
+        let low = norm.to_ascii_lowercase();
+        if is_ps_env_clear_line(&low) {
+            old_has_active_env_clear = true;
+            continue;
+        }
+        if low.contains("-skiptoiis") {
+            old_has_active_skip_iis = true;
+        }
+
+        let arr_tokens = extract_args_array_literals(trimmed);
+        if !arr_tokens.is_empty() {
+            let mut saw_sep_inline = false;
+            for tok in arr_tokens {
+                let norm_tok = normalize_ps_expr(&tok);
+                if norm_tok == "'--'" {
+                    saw_sep_inline = true;
+                    after_double_dash = true;
+                    continue;
+                }
+                if !new_args_array_tokens.contains(&norm_tok) && !norm_tok.to_ascii_lowercase().contains("$title") {
+                    let stmt = format!("$args_ += {tok}");
+                    let key = stmt.to_ascii_lowercase();
+                    if seen_custom_args.insert(key) {
+                        if saw_sep_inline || after_double_dash {
+                            post_args.push(stmt);
+                        } else {
+                            pre_args.push(stmt);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        if is_ps_double_dash_args_line(&low) {
+            after_double_dash = true;
+            continue;
+        }
+
+        if low.contains("$args_") && low.contains("+=") && !new_args_lines.contains(&low) {
+            if seen_custom_args.insert(low) {
+                if after_double_dash {
+                    post_args.push(trimmed.to_string());
+                } else {
+                    pre_args.push(trimmed.to_string());
+                }
+            }
+        }
+    }
+
+    let old_active_set: std::collections::HashSet<String> = old_active_envs.iter().map(|(n, _, _)| n.clone()).collect();
+    let mut preserved_envs: Vec<String> = Vec::new();
+    for (name, expr, raw) in &old_active_envs {
+        if is_stock_plumbing_env(name, expr) {
+            continue;
+        }
+        if let Some(new_expr) = new_envs.get(name)
+            && normalize_ps_expr(new_expr) == normalize_ps_expr(expr)
+        {
+            continue;
+        }
+        preserved_envs.push(raw.clone());
+    }
+
+    let mut commented_out_stock_envs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (name, new_expr) in &new_envs {
+        if !is_stock_plumbing_env(name, new_expr)
+            && !old_active_set.contains(name)
+            && old_commented_envs.contains(name)
+        {
+            commented_out_stock_envs.insert(name.clone());
+        }
+    }
+
+    let comment_env_clear = !old_has_active_env_clear && old_has_commented_env_clear;
+    let comment_skip_iis = !old_has_active_skip_iis && old_has_commented_skip_iis;
+
+    if preserved_envs.is_empty()
+        && commented_out_stock_envs.is_empty()
+        && pre_args.is_empty()
+        && post_args.is_empty()
+        && !comment_env_clear
+        && !comment_skip_iis
+    {
+        return new_text.to_string();
+    }
+
+    // 3. Locate insertion anchor for preserved $env: lines (after the last $env: / commented # $env: line).
+    let new_lines: Vec<&str> = new_text.lines().collect();
+    let mut env_anchor: Option<usize> = None;
+    for (idx, line) in new_lines.iter().enumerate() {
+        if parse_ps_env_assignment(line).is_some() || parse_ps_commented_env_name(line).is_some() {
+            env_anchor = Some(idx);
+        }
+    }
+    let has_new_skip_iis = new_lines
+        .iter()
+        .any(|l| !l.trim_start().starts_with('#') && normalize_ps_code_line(l).to_ascii_lowercase().contains("-skiptoiis"));
+
+    // 4. Rebuild new_text with all user customizations merged cleanly.
+    let mut out: Vec<String> = Vec::with_capacity(new_lines.len() + preserved_envs.len() + pre_args.len() + post_args.len() + 6);
+    let mut envs_inserted = false;
+    let mut pre_inserted = false;
+    let mut post_inserted = false;
+
+    for (idx, line) in new_lines.iter().enumerate() {
+        let norm = normalize_ps_code_line(line);
+        let low = norm.to_ascii_lowercase();
+
+        // Pre-'--' custom launcher args go right before `$args_ += '--'`.
+        if !pre_inserted && !pre_args.is_empty() && is_ps_double_dash_args_line(&low) {
+            out.push("# Preserved launcher arguments (BBC Mod Manager):".to_string());
+            out.extend(pre_args.iter().cloned());
+            pre_inserted = true;
+        }
+
+        let mut emitted = (*line).to_string();
+        if !line.trim_start().starts_with('#') {
+            if comment_env_clear && is_ps_env_clear_line(&low) {
+                emitted = format!("# {line} # preserved commented-out by BBC Mod Manager");
+            } else if comment_skip_iis && low.contains("-skiptoiis") {
+                emitted = format!("# {line} # preserved commented-out by BBC Mod Manager");
+            } else if let Some((name, _)) = parse_ps_env_assignment(line)
+                && commented_out_stock_envs.contains(&name)
+            {
+                emitted = format!("# {line} # preserved commented-out by BBC Mod Manager");
+            }
+        }
+        out.push(emitted);
+
+        if !envs_inserted && !preserved_envs.is_empty() && env_anchor == Some(idx) {
+            out.push("# Preserved by BBC Mod Manager from your previous launch.ps1:".to_string());
+            out.extend(preserved_envs.iter().cloned());
+            envs_inserted = true;
+        }
+
+        if !post_inserted && !post_args.is_empty() {
+            let is_post_anchor = if has_new_skip_iis {
+                !line.trim_start().starts_with('#') && low.contains("-skiptoiis")
+            } else {
+                is_ps_double_dash_args_line(&low)
+            };
+            if is_post_anchor {
+                out.push("# Preserved game arguments (BBC Mod Manager):".to_string());
+                out.extend(post_args.iter().cloned());
+                post_inserted = true;
+            }
+        }
+    }
+
+    if !envs_inserted && !preserved_envs.is_empty() {
+        let mut prefix = vec!["# Preserved by BBC Mod Manager from your previous launch.ps1:".to_string()];
+        prefix.extend(preserved_envs);
+        prefix.extend(out);
+        out = prefix;
+    }
+    if !pre_inserted && !pre_args.is_empty() {
+        out.push("# Preserved launcher arguments (BBC Mod Manager):".to_string());
+        out.extend(pre_args);
+    }
+    if !post_inserted && !post_args.is_empty() {
+        out.push("# Preserved game arguments (BBC Mod Manager):".to_string());
+        out.extend(post_args);
+    }
+
+    let mut joined = out.join(eol);
+    if new_text.ends_with('\n') {
+        joined.push_str(eol);
+    }
+    joined
 }
 
 /// Strips a single shared top-level wrapper folder (e.g. `Larp/` or `LARP-v1.2.4/`) from a LARP release zip.
@@ -1453,7 +1826,9 @@ fn detect_zip_prefix(zip: &mut zip::ZipArchive<fs::File>) -> Option<String> {
 
 /// Applies an official LARP release zip directly over the player's folder while preserving
 /// ALL mods (`xinput1_4.dll`, `bbc_mods.dll`, `mods\`), `mods.ini`, `custom-radios\`, saves
-/// (`data\`), shader cache (`cache\`), `game-dir.txt`, `options.ini`, and `controls.ini`.
+/// (`data\`), shader cache (`cache\`), `game-dir.txt`, `options.ini`, `controls.ini`,
+/// existing `series-x.cmd`/`series-s.cmd`, and merging custom `$env:` / `$args_` settings
+/// inside `bin\launch.ps1`.
 fn apply_larp_update_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip_path: &Path) -> Result<(), String> {
     let root = layout.home.as_path();
     let file = fs::File::open(zip_path).map_err(|e| format!("Could not open LARP package: {e}"))?;
@@ -1476,6 +1851,9 @@ fn apply_larp_update_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip
         if rel.as_os_str().is_empty() || is_preserved_on_larp_update(&rel) {
             continue;
         }
+        if is_preserved_if_existing_on_larp_update(&rel) && root.join(&rel).is_file() {
+            continue;
+        }
         if rel.to_string_lossy().replace('\\', "/").eq_ignore_ascii_case("bin/larp.exe") {
             has_larp_exe = true;
         }
@@ -1483,6 +1861,13 @@ fn apply_larp_update_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip
     }
     if !has_larp_exe {
         return Err("This release archive does not contain bin/larp.exe.".into());
+    }
+
+    // Clear stale old-version legacy backup exe before writing any new backup files so Restore
+    // can never downgrade the freshly updated LARP.
+    let old_bak_exe = root.join(BACKUP_DIR).join("bin").join("larp.exe");
+    if old_bak_exe.is_file() {
+        let _ = fs::remove_dir_all(root.join(BACKUP_DIR));
     }
 
     let total = plan.len() as u64;
@@ -1493,8 +1878,27 @@ fn apply_larp_update_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip
             fs::create_dir_all(d).map_err(|e| format!("Could not create {}: {e}", d.display()))?;
         }
         let mut entry = zip.by_index(*i).map_err(|e| format!("LARP package is damaged: {e}"))?;
+        let is_launch_ps1 = rel.to_string_lossy().replace('\\', "/").eq_ignore_ascii_case("bin/launch.ps1");
         let tmp = temp_sibling(&dest, ".larp-new");
-        {
+        if is_launch_ps1 && dest.is_file() {
+            let mut new_bytes = Vec::new();
+            std::io::copy(&mut entry, &mut new_bytes)
+                .map_err(|e| format!("Could not read {}: {e}", rel.display()))?;
+            if let (Ok(old_text), Ok(new_text)) = (fs::read_to_string(&dest), String::from_utf8(new_bytes.clone())) {
+                let merged = merge_launch_ps1(&old_text, &new_text);
+                if merged != new_text {
+                    let bak_dir = root.join(BACKUP_DIR);
+                    if fs::create_dir_all(&bak_dir).is_ok() {
+                        let _ = fs::write(bak_dir.join("launch.ps1.prev"), &old_text);
+                    }
+                }
+                fs::write(&tmp, merged.as_bytes())
+                    .map_err(|e| format!("Could not write {}: {e}", rel.display()))?;
+            } else {
+                fs::write(&tmp, &new_bytes)
+                    .map_err(|e| format!("Could not write {}: {e}", rel.display()))?;
+            }
+        } else {
             let mut out = fs::File::create(&tmp).map_err(|e| format!("Could not write {}: {e}", rel.display()))?;
             std::io::copy(&mut entry, &mut out).map_err(|e| format!("Could not write {}: {e}", rel.display()))?;
         }
@@ -1504,11 +1908,6 @@ fn apply_larp_update_zip(progress: &dyn Fn(&str, u64, u64), layout: &Layout, zip
         })?;
     }
 
-    // Clear stale old-version legacy backup exe so Restore can never downgrade the freshly updated LARP.
-    let old_bak_exe = root.join(BACKUP_DIR).join("bin").join("larp.exe");
-    if old_bak_exe.is_file() {
-        let _ = fs::remove_dir_all(root.join(BACKUP_DIR));
-    }
     progress("Done", total, total);
     Ok(())
 }
@@ -1859,7 +2258,10 @@ fn ensure_radio_editor_files(home: &Path) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-async fn open_radio_editor(app: State<'_, App>) -> Result<(), String> {
+async fn open_radio_editor(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
     let layout = layout_or_err(&app)?;
     let cmd_path = ensure_radio_editor_files(&layout.home)?;
     let radio_dir = layout.home.join("custom-radios");
@@ -1875,7 +2277,10 @@ async fn open_radio_editor(app: State<'_, App>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn open_radio_folder(app: State<'_, App>) -> Result<(), String> {
+async fn open_radio_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
     let layout = layout_or_err(&app)?;
     let _ = ensure_radio_editor_files(&layout.home);
     let radio_dir = layout.home.join("custom-radios");
@@ -1887,7 +2292,10 @@ async fn open_radio_folder(app: State<'_, App>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn open_folder(app: State<'_, App>) -> Result<(), String> {
+async fn open_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
     let layout = layout_or_err(&app)?;
     let root = layout.home.clone();
     std::process::Command::new("explorer").arg(&root).spawn().map_err(|e| e.to_string())?;
@@ -1895,7 +2303,10 @@ async fn open_folder(app: State<'_, App>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn open_larp_releases() -> Result<(), String> {
+async fn open_larp_releases(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
     std::process::Command::new("explorer")
         .arg(format!("https://github.com/{LARP_OWNER}/{LARP_REPO}/releases"))
         .spawn()
@@ -1904,7 +2315,10 @@ async fn open_larp_releases() -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn open_releases() -> Result<(), String> {
+async fn open_releases(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
     std::process::Command::new("explorer")
         .arg(format!("https://github.com/{OWNER}/{REPO}/releases"))
         .spawn()
@@ -1927,6 +2341,11 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(app)
+        .on_window_event(|win, ev| {
+            if let tauri::WindowEvent::Focused(focused) = ev {
+                let _ = win.emit("window-focus", *focused);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_status,
             refresh_catalog,
@@ -2246,5 +2665,131 @@ mod tests {
         assert_eq!(picked.version, "1.3.0");
         assert_eq!(picked.nvidia_asset.as_ref().unwrap().name, "larp-v1.3.0-windows-FULL.zip");
         assert_eq!(picked.amd_asset.as_ref().unwrap().name, "larp-v1.3.0-amd-windows-amd-FULL.zip");
+    }
+
+    #[test]
+    fn merge_launch_ps1_preserves_fullscreen_vignette_env_and_args_idempotently() {
+        let stock_new = concat!(
+            "Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item \"env:$($_.Name)\" }\r\n",
+            "$env:LARP_CACHE_DIR = Join-Path $here 'cache'\r\n",
+            "$env:LARP_DATA_DIR = Join-Path $here 'data'\r\n",
+            "$env:LARP_FRAME_RATE = $opt['frame_rate']\r\n",
+            "$env:LARP_DLSS_PATH = Join-Path $bin 'dlss'\r\n",
+            "$env:LARP_FSR_PATH = Join-Path $bin 'fsr'\r\n",
+            "$env:LARP_DS_TRIGGERS = '1'\r\n",
+            "$env:LARP_PROMPTS = 'auto'\r\n",
+            "$env:LARP_TRAINER = '1'\r\n",
+            "# Optional: uncomment to enable MFGUnlocker or HDR10:\r\n",
+            "# $env:LARP_MFG_UNLOCKER = '1'\r\n",
+            "# $env:LARP_HDR = '1'\r\n",
+            "$args_ = @('run', \"`\"$title`\"\", '--execute')\r\n",
+            "if ($SeriesS) { $args_ += @('--console', 'series-s') }\r\n",
+            "$args_ += '--'\r\n",
+            "if (-not $Intro) { $args_ += '-skipToIIS' }\r\n",
+        );
+
+        // Unmodified stock script should stay byte-for-byte identical.
+        assert_eq!(merge_launch_ps1(stock_new, stock_new), stock_new);
+
+        // Customized player launch.ps1: fullscreen, stretch, no-vignette flag, HDR, preload threads,
+        // overridden LARP_PROMPTS, commented-out LARP_TRAINER & env clear.
+        let custom_old = concat!(
+            "# Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item \"env:$($_.Name)\" }\r\n",
+            "$env:LARP_CACHE_DIR = \"$here\\cache\"\r\n",
+            "$env:LARP_DATA_DIR = \"$here\\data\"\r\n",
+            "$env:LARP_FRAME_RATE = $opt['frame_rate']\r\n",
+            "$env:LARP_DS_TRIGGERS = '1'\r\n",
+            "$env:LARP_PROMPTS = 'ps'\r\n",
+            "# $env:LARP_TRAINER = '1'\r\n",
+            "$env:LARP_HDR = '1'\r\n",
+            "$env:LARP_DISPLAY_MODE = 'borderless'\r\n",
+            "$env:LARP_STRETCH = '1'\r\n",
+            "$env:LARP_PRELOAD_THREADS = 'max'\r\n",
+            "$args_ = @('run', \"`\"$title`\"\", '--execute', '--fullscreen')\r\n",
+            "$args_ += '--'\r\n",
+            "if (-not $Intro) { $args_ += '-skipToIIS' }\r\n",
+            "$args_ += '-noVignette'\r\n",
+        );
+
+        let merged = merge_launch_ps1(custom_old, stock_new);
+        // Stock plumbing keeps the new Join-Path expression.
+        assert!(merged.contains("$env:LARP_CACHE_DIR = Join-Path $here 'cache'"));
+        assert!(!merged.contains("$env:LARP_CACHE_DIR = \"$here\\cache\""));
+        // All user env customizations survive!
+        assert!(merged.contains("$env:LARP_DISPLAY_MODE = 'borderless'"));
+        assert!(merged.contains("$env:LARP_STRETCH = '1'"));
+        assert!(merged.contains("$env:LARP_HDR = '1'"));
+        assert!(merged.contains("$env:LARP_PRELOAD_THREADS = 'max'"));
+        assert!(merged.contains("$env:LARP_PROMPTS = 'ps'"));
+        // Commented-out stock lines stay commented out.
+        assert!(merged.contains("# $env:LARP_TRAINER = '1' # preserved commented-out"));
+        assert!(merged.contains("# Get-ChildItem env:LARP_*"));
+        // Pre-'--' and post-'--' custom args stay in the right positions relative to '--'!
+        let pos_fs = merged.find("$args_ += '--fullscreen'").expect("fullscreen flag preserved");
+        let pos_sep = merged.find("$args_ += '--'").expect("separator present");
+        let pos_vig = merged.find("$args_ += '-noVignette'").expect("noVignette flag preserved");
+        assert!(pos_fs < pos_sep, "launcher flag must stay before '--'");
+        assert!(pos_sep < pos_vig, "title flag must stay after '--'");
+        // Merging a second time (next LARP update) must be completely idempotent!
+        let merged2 = merge_launch_ps1(&merged, stock_new);
+        assert_eq!(merged2, merged);
+    }
+
+    #[test]
+    fn larp_update_preserves_custom_launch_scripts_and_merges_launch_ps1() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-settings-keep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::write(dir.join("BUILD.txt"), "LARP v1.2.4 (FULL - Windows NVIDIA)\r\n").unwrap();
+        fs::write(dir.join("bin").join("larp.exe"), b"STOCK_124").unwrap();
+        fs::write(dir.join("options.ini"), "frame_rate = 60\nstream_budget = 4000\n").unwrap();
+        fs::write(dir.join("series-x.cmd"), "@echo off\r\npowershell -File \"%~dp0bin\\launch.ps1\" -Intro %*\r\n").unwrap();
+        fs::write(
+            dir.join("bin").join("launch.ps1"),
+            "$env:LARP_DISPLAY_MODE = 'borderless'\r\n$args_ = @('run', \"`\"$title`\"\", '--execute')\r\n$args_ += '--'\r\n$args_ += '-noVignette'\r\n",
+        )
+        .unwrap();
+
+        let zp = dir.join("larp130.zip");
+        let mut z = zip::ZipWriter::new(fs::File::create(&zp).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("Larp/BUILD.txt", o).unwrap();
+        z.write_all(b"LarpCity v1.3.0 - Windows NVIDIA (FULL)\r\n").unwrap();
+        z.start_file("Larp/bin/larp.exe", o).unwrap();
+        z.write_all(b"STOCK_130").unwrap();
+        z.start_file("Larp/options.ini", o).unwrap();
+        z.write_all(b"frame_rate = 30\nstream_budget = default\n").unwrap();
+        z.start_file("Larp/series-x.cmd", o).unwrap();
+        z.write_all(b"@echo off\r\npowershell -File \"%~dp0bin\\launch.ps1\" %*\r\npause\r\n").unwrap();
+        z.start_file("Larp/series-s.cmd", o).unwrap();
+        z.write_all(b"@echo off\r\npowershell -File \"%~dp0bin\\launch.ps1\" -SeriesS %*\r\npause\r\n").unwrap();
+        z.start_file("Larp/bin/launch.ps1", o).unwrap();
+        z.write_all(
+            b"$env:LARP_TRAINER = '1'\r\n# $env:LARP_HDR = '1'\r\n$args_ = @('run', \"`\"$title`\"\", '--execute')\r\n$args_ += '--'\r\nif (-not $Intro) { $args_ += '-skipToIIS' }\r\n",
+        )
+        .unwrap();
+        z.finish().unwrap();
+
+        let l = find_layout(&dir).unwrap();
+        let none = |_: &str, _: u64, _: u64| {};
+        apply_larp_update_zip(&none, &l, &zp).unwrap();
+
+        // Existing options.ini and customized series-x.cmd are preserved; missing series-s.cmd is extracted.
+        assert_eq!(fs::read_to_string(dir.join("options.ini")).unwrap(), "frame_rate = 60\nstream_budget = 4000\n");
+        assert!(fs::read_to_string(dir.join("series-x.cmd")).unwrap().contains("-Intro"));
+        assert!(dir.join("series-s.cmd").is_file());
+        // launch.ps1 gets upstream updates AND keeps fullscreen + noVignette, plus backs up previous launch.ps1.
+        let ps1 = fs::read_to_string(dir.join("bin").join("launch.ps1")).unwrap();
+        assert!(ps1.contains("$env:LARP_TRAINER = '1'"));
+        assert!(ps1.contains("$env:LARP_DISPLAY_MODE = 'borderless'"));
+        assert!(ps1.contains("$args_ += '-noVignette'"));
+        assert!(dir.join(BACKUP_DIR).join("launch.ps1.prev").is_file());
+
+        // update-from-old-folder.cmd must not show up in start_scripts.
+        fs::write(dir.join("update-from-old-folder.cmd"), "@echo off\n").unwrap();
+        let scripts = start_scripts(&dir);
+        assert!(scripts.contains(&"series-x.cmd".to_string()));
+        assert!(!scripts.iter().any(|s| s.eq_ignore_ascii_case("update-from-old-folder.cmd")));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

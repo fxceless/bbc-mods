@@ -328,7 +328,7 @@ function renderInstall() {
   $("btn-restore").disabled = !S.backup || busy || S.running;
 
   const steps = [
-    { el: $("step1"), btn: ubtn.hidden ? $("btn-pick") : ubtn, help: ubtn.hidden ? "Show the manager the launcher folder you play from." : "Updates LARP directly from larpcity/larp while keeping mods, mods.ini, custom radios, saves and shader cache intact." },
+    { el: $("step1"), btn: ubtn.hidden ? $("btn-pick") : ubtn, help: ubtn.hidden ? "Show the manager the launcher folder you play from." : "Updates LARP directly from larpcity/larp while keeping mods, launch.ps1/series-x.cmd/options.ini settings, custom radios, saves and shader cache intact." },
     { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || "Installs mod support into your launcher folder. Universal mode works across all LARP updates without touching larp.exe." },
     { el: $("step3"), btn: $("btn-gomods"), help: "Pick which mods are on." },
     { el: $("step4"), btn: $("btn-restore"), help: "Removes mod DLLs or restores backed-up original launcher files." },
@@ -526,22 +526,30 @@ document.addEventListener("keydown", (e) => {
 });
 
 // Controller: D-pad, A / B, LB / RB, Start.
+// Only act when the manager window actually has OS focus so playing the game in the
+// foreground with a controller never triggers background manager buttons (e.g. Open folder).
+let winFocused = document.hasFocus();
+window.addEventListener("focus", () => { winFocused = true; });
+window.addEventListener("blur", () => { winFocused = false; });
+listen("window-focus", (e) => { winFocused = !!e.payload; });
+
 const padPrev = {};
 function pollPad() {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  const active = winFocused && document.hasFocus() && !document.hidden;
   for (const p of pads) {
     if (!p) continue;
     const map = { 12: "up", 13: "down", 14: "left", 15: "right", 0: "enter", 1: "back", 4: "prevtab", 5: "nexttab", 9: "play" };
     for (const [b, k] of Object.entries(map)) {
-      const down = p.buttons[b] && p.buttons[b].pressed;
+      const down = !!(p.buttons[b] && p.buttons[b].pressed);
       const id = p.index + ":" + b;
-      if (down && !padPrev[id]) key(k);
+      if (active && down && !padPrev[id]) key(k);
       padPrev[id] = down;
     }
     const ay = p.axes[1] || 0, ax = p.axes[0] || 0;
     const stick = ay < -0.6 ? "up" : ay > 0.6 ? "down" : ax < -0.6 ? "left" : ax > 0.6 ? "right" : null;
     const sid = p.index + ":stick";
-    if (stick && padPrev[sid] !== stick) key(stick);
+    if (active && stick && padPrev[sid] !== stick) key(stick);
     padPrev[sid] = stick;
   }
   requestAnimationFrame(pollPad);

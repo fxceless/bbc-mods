@@ -37,6 +37,7 @@ def main() -> None:
     ap.add_argument("--payload", type=pathlib.Path, help="Path to built bbc_mods.dll")
     ap.add_argument("--plugin", action="append", type=pathlib.Path, default=[], help="Bundled plugin DLL packed into bin/mods/<name>")
     ap.add_argument("--radio-tools", type=pathlib.Path, default=None, help="Directory with Edit-Radio-Stations.cmd, HOW-TO-ADD-MUSIC.txt, radio-editor.ps1")
+    ap.add_argument("--patch-notes", type=pathlib.Path, default=None, help="Optional patch notes file to pack as PATCH-NOTES.txt inside the zip and output alongside release assets")
     ap.add_argument("--manager", type=pathlib.Path, help="Optional: path to built bbc-mod-manager.exe for self-update")
     ap.add_argument("--manager-version", default=None, help="Manager version matching Cargo.toml, e.g. 0.2.0")
     ap.add_argument("--exe", type=pathlib.Path, help="Legacy mode: path to built launcher exe")
@@ -70,6 +71,10 @@ def main() -> None:
                     write_zip_entry(z, "custom-radios/HOW-TO-ADD-MUSIC.txt", txt_f)
                 if ps1_f.is_file():
                     write_zip_entry(z, "custom-radios/tools/radio-editor.ps1", ps1_f)
+            if a.patch_notes and a.patch_notes.is_file():
+                write_zip_entry(z, "PATCH-NOTES.txt", a.patch_notes)
+        if a.patch_notes and a.patch_notes.is_file():
+            (a.out / "PATCH-NOTES.txt").write_bytes(a.patch_notes.read_bytes())
 
         old_u = cat.get("universal")
         prev = list(old_u.get("previous", [])) if isinstance(old_u, dict) else []
