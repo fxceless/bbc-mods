@@ -1,5 +1,5 @@
 {
-  "version": "0.6.1",
+  "version": "0.7.0",
   "base": "LarpCity (Universal)",
   "package": null,
   "previous": [],
@@ -25,6 +25,30 @@
           "key": "custom_radio.on",
           "label": "Custom Radio & Free Spotify",
           "help": "Adds your Spotify, YouTube, and local music stations to the in-game Radio Wheel. Click Edit Radio Stations below to manage your playlists.",
+          "needs": null,
+          "default_on": true
+        }
+      ]
+    },
+    {
+      "id": "undress-wardrobe",
+      "name": "Undress, Character Swap & Wardrobe",
+      "version": "1.0.0",
+      "tag": "WARDROBE",
+      "always_on": false,
+      "description": "Adds a dedicated CLOTHES tab to the loadout wheel (WEAPONS | ITEMS | CLOTHES — cycle with RB/Q, toggle Top, Bra/Pasties, Bottoms, Underwear, Shoes, and Accessories with D-pad Down), lets Lucia play as herself, Mandy, or Vicki under Pause Menu > Mod Settings > Undress (preserving each character's own body shape, skin, and nipples/areolas), and adds a 'Mandy and Vicki' mix-and-match tab with 33 outfits & pieces to Lucia/Mandy/Vicki's safehouse wardrobe.",
+      "switches": [
+        {
+          "key": "undress.on",
+          "label": "Undress Wheel (CLOTHES tab)",
+          "help": "Adds a CLOTHES tab to the loadout wheel (LB / Tab, cycle with RB / Q) to take off or put back individual clothing pieces live.",
+          "needs": null,
+          "default_on": true
+        },
+        {
+          "key": "wardrobe.mv_tab",
+          "label": "Mandy & Vicki Wardrobe Tab",
+          "help": "Adds a 'Mandy and Vicki' mix-and-match tab (33 outfits & pieces) to Lucia/Mandy/Vicki's safehouse wardrobe.",
           "needs": null,
           "default_on": true
         }

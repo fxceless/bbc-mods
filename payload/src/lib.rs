@@ -170,12 +170,13 @@ fn init_logging() {
 pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
     INIT_ONCE.call_once(|| {
         init_logging();
-        larp_loader::set_title_tls_index(tls_index);
         tracing::info!(
             "bbc_mods.dll v{} initializing (base={base:#x}, tls_index={tls_index})",
             env!("CARGO_PKG_VERSION")
         );
         bbc_mods::host::set_detour(detour_bridge);
+        bbc_mods::host::set_title_tls_index(tls_index);
+        undress_wardrobe::install(base);
         classic_mode::install(base);
         first_person::install(base);
         bbc_mods::pause_entries::install(base);

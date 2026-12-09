@@ -102,19 +102,18 @@ jobs:
           $ver = "${{ steps.ver.outputs.version }}"
           $zip = "dist/bbc-mods-universal-$ver.zip"
           $notes = @"
-          ## BBC Mods $tag (Universal DLL + Custom Radio & Free Spotify + Mod Manager v${{ steps.ver.outputs.manager_version }})
+          ## BBC Mods $tag (Undress, Character Swap & Mandy/Vicki Wardrobe + Custom Radio + Mod Manager v${{ steps.ver.outputs.manager_version }})
 
-          - **NEW — Custom Radio & Free Spotify (`custom_radio.dll`)**:
-            - Native GTA 6 Radio Wheel stations with custom 128x128 icons for **Spotify**, **YouTube**, and **Local Music Folders / Web Streams**.
-            - Works with **Free Spotify** (Web Player at `open.spotify.com` or Free Spotify Desktop app), **YouTube playlists & single videos**, and local **MP3/WAV/FLAC/M4A/AAC/OGG** folders.
-            - Live GTA 6 car radio loudness matching + dynamic ducking during phone calls, dialogue, and cutscenes, plus native Radio Wheel song info & controls (`LT/RT` Skip, `R3` Volume, `X` Pause).
-            - Includes the noob-friendly **`Edit-Radio-Stations.cmd`** GUI Station Editor (also launchable with 1 click right inside BBC Mod Manager!).
-          - **Universal DLL Loader (`xinput1_4.dll` + `bbc_mods.dll`)**: Works on any unmodified stock LARP release (v1.2.2, v1.2.3, v1.2.4, v1.2.5+, NVIDIA & AMD) without replacing `larp.exe`. Mods stay intact when updating LARP.
+          - **NEW — Undress, Character Swap & Mandy/Vicki Safehouse Wardrobe (built into `bbc_mods.dll`)**:
+            - **Undress Wheel (`CLOTHES` tab)**: Dedicated 3rd tab on the loadout wheel (`WEAPONS | ITEMS | CLOTHES`, cycled with `RB` / `Q`) with individual slots for **Top**, **Bra / Pasties**, **Bottoms**, **Underwear**, **Shoes**, and **Accessories** (`D-pad Down` / `Down Arrow` to take off or put back on).
+            - **Character Swap (`Pause Menu → Mod Settings → Undress → Lucia plays as`)**: Switch Lucia live between **Lucia (herself)**, **Mandy**, and **Vicki** while keeping each character's own face, hair, body shape, skin, and nipples/areolas intact.
+            - **Mandy & Vicki Safehouse Wardrobe Tab**: Adds a native `"Mandy and Vicki"` tab with **33 outfits & individual mix-and-match pieces** (Mandy's bikinis, Vicki's bikinis, fishnets, stockings, corset, X-pasties, and full outfits) usable on Lucia, Mandy, and Vicki alongside all native wardrobe clothes.
+          - **Custom Radio & Free Spotify (`custom_radio.dll`)**: Native Spotify, YouTube, and Local Music stations in GTA 6's Radio Wheel with custom icons, live song info, car volume matching, cutscene/phone ducking, and `Edit-Radio-Stations.cmd` GUI (now seamlessly chained alongside Undress/Wardrobe).
+          - **Universal DLL Loader (`xinput1_4.dll` + `bbc_mods.dll`)**: Works on any unmodified stock LARP release (v1.2.2, v1.2.3, v1.2.4, v1.2.5+, NVIDIA & AMD) without replacing `larp.exe`. Supports chained detours so bundled mods and drop-in plugins share hooks cleanly.
           - **BBC Mod Manager v${{ steps.ver.outputs.manager_version }}**:
-            - 1-click **Edit Radio Stations** button directly on the Custom Radio tab.
-            - 1-click **Update LARP** directly from `larpcity/larp` while preserving mods, `mods.ini`, `custom-radios\`, saves, and shader cache.
-            - Automatic mod updates from `fxceless/bbc-mods` on launch + 1-click Mod Manager self-update.
-          - **Included Mods**: Mod Settings, Classic Mode, First Person, and Custom Radio & Free Spotify.
+            - Adds **Undress, Character Swap & Wardrobe** switches directly in the Mods tab.
+            - 1-click **Edit Radio Stations**, 1-click **Update LARP**, automatic mod updates, and 1-click self-update.
+          - **Included Mods**: Mod Settings, Custom Radio & Free Spotify, Undress / Character Swap / Wardrobe, Classic Mode, and First Person.
           "@
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {

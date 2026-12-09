@@ -14,6 +14,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build loader
         run: cargo build --manifest-path loader/Cargo.toml
+      - name: Test undress-wardrobe mod
+        run: cargo test --lib --manifest-path mods/undress-wardrobe/Cargo.toml
       - name: Test payload
         run: cargo test --lib --manifest-path payload/Cargo.toml
       - name: Test custom-radio plugin

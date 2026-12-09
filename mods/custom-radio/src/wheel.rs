@@ -161,21 +161,20 @@ pub fn install(base: usize) {
     };
     HAVE_REFRESH_FIELD.store(check(RVA_UI_REFRESH_FIELD, ENTRY_UI_REFRESH_FIELD), Ordering::Release);
 
-    let ok_ev = check(RVA_UI_EVENT, ENTRY_UI_EVENT)
-        && unsafe {
-            sdk::detour(base + RVA_UI_EVENT, ENTRY_UI_EVENT, &[], cr_ui_event_stub as *const () as usize, &CR_ORIG_UI_EVENT)
-        }
-        .is_ok();
-    let ok_rp = check(RVA_UI_REPLY, ENTRY_UI_REPLY)
-        && unsafe {
-            sdk::detour(base + RVA_UI_REPLY, ENTRY_UI_REPLY, &[], cr_ui_reply_stub as *const () as usize, &CR_ORIG_UI_REPLY)
-        }
-        .is_ok();
-    let ok_lk = check(RVA_NATIVES_LOCK_FN, ENTRY_NATIVES_LOCK_FN)
-        && unsafe {
-            sdk::detour(base + RVA_NATIVES_LOCK_FN, ENTRY_NATIVES_LOCK_FN, &[], cr_lock_stub as *const () as usize, &CR_ORIG_LOCK)
-        }
-        .is_ok();
+    // Let `sdk::detour` verify original entry bytes (supports chaining when another mod like
+    // Undress/Wardrobe in `bbc_mods.dll` already detoured these same UI/lock functions).
+    let ok_ev = unsafe {
+        sdk::detour(base + RVA_UI_EVENT, ENTRY_UI_EVENT, &[], cr_ui_event_stub as *const () as usize, &CR_ORIG_UI_EVENT)
+    }
+    .is_ok();
+    let ok_rp = unsafe {
+        sdk::detour(base + RVA_UI_REPLY, ENTRY_UI_REPLY, &[], cr_ui_reply_stub as *const () as usize, &CR_ORIG_UI_REPLY)
+    }
+    .is_ok();
+    let ok_lk = unsafe {
+        sdk::detour(base + RVA_NATIVES_LOCK_FN, ENTRY_NATIVES_LOCK_FN, &[], cr_lock_stub as *const () as usize, &CR_ORIG_LOCK)
+    }
+    .is_ok();
 
     tracing::info!(
         "custom-radio wheel: hooks placed (ui_event={ok_ev}, ui_reply={ok_rp}, natives_lock={ok_lk}, refresh={})",

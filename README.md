@@ -8,6 +8,7 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 | --- | --- |
 | **Mod Settings** (`src/pause_entries.rs`, `src/native_screen.rs`, `src/switches.rs`) | Adds a native **Mod Settings** entry to the pause menu (ESC), directly below **Settings**. Every installed mod gets its own tab with toggles and choices, controller and keyboard support, instant live changes (no restart), and persistence in `mods.ini`. |
 | **Custom Radio & Free Spotify** (`mods/custom-radio`) | Adds native **Spotify**, **YouTube**, and **Local Music / Web Stream** stations straight into GTA 6's Radio Wheel with custom 128×128 icons, live song & artist display, car-radio loudness calibration, and dynamic ducking during phone calls, dialogue, and cutscenes. Works with **Free Spotify** (`open.spotify.com` or Desktop app), YouTube playlists/videos, and local MP3/WAV/FLAC/M4A/OGG folders. Includes the noob-friendly **`Edit-Radio-Stations.cmd`** GUI Station Editor (also launchable with 1 click inside BBC Mod Manager). |
+| **Undress, Character Swap & Wardrobe** (`mods/undress-wardrobe`) | Adds a dedicated **CLOTHES** tab to the loadout wheel (`WEAPONS \| ITEMS \| CLOTHES`, cycled with `RB` / `Q`) to toggle Top, Bra/Pasties, Bottoms, Underwear, Shoes, and Accessories live; lets Lucia play as **Lucia**, **Mandy**, or **Vicki** via **Mod Settings → Undress** while keeping each character's own body shape, skin, and nipples/areolas intact; and adds a **Mandy and Vicki** mix-and-match tab (33 outfits & individual pieces) to Lucia/Mandy/Vicki's safehouse wardrobe. |
 | **Classic Mode** (`mods/classic-mode`) | Play it the old-school way. Four independent switches in **Mod Settings**: **Free combat** (guns work everywhere — no-weapon areas, calm zones, and protected targets no longer stop you), **Kill essential characters**, **Kill mission allies**, and **Free karma** (no negative reputation or relationship changes). |
 | **First Person** (`mods/first-person`) | First-person camera on foot and in vehicles as camera view 4 of the game's own camera selector (hold D-pad down + X, or keyboard Z / Down arrow + Space), or press **F4** directly. Stays on while aiming, shooting, and entering/exiting vehicles. |
 
@@ -110,6 +111,26 @@ url = https://streams.ilovemusic.de/iloveradio17.mp3
 
 ---
 
+## Undress, Character Swap & Mandy/Vicki Wardrobe
+
+### Loadout Wheel — `CLOTHES` Tab
+1. Hold **LB** (keyboard: **Tab**) to open the loadout wheel.
+2. Press **RB** (keyboard: **Q**) to cycle **WEAPONS → ITEMS → CLOTHES**.
+3. Highlight **Top**, **Bra / Pasties**, **Bottoms**, **Underwear**, **Shoes**, or **Accessories** and press **D-pad Down** (keyboard: **Down Arrow**) — or release **LB** on a slot — to take that piece off or put it back on.
+4. Works on **Lucia**, **Jason**, **Mandy**, and **Vicki**, keeping each character's own body shape, skin tone, and nipples/areolas intact.
+
+### Character Swap (`Lucia plays as`)
+- Open **Pause Menu (ESC) → Mod Settings → Undress → Lucia plays as** and select **Lucia (herself)**, **Mandy**, or **Vicki**.
+- Your choice is saved to `<LARP folder>\character-swap.ini` beside `mods.ini`.
+
+### Safehouse Wardrobe — `Mandy and Vicki` Tab
+- Open the safehouse wardrobe as **Lucia**, **Mandy**, or **Vicki** and tab to **Mandy and Vicki** (`RB` / `LB`).
+- Browse **33 curated outfits & individual mix-and-match pieces** (Mandy's bikinis, Vicki's bikinis, fishnets, stockings, corset, X-pasties, and full outfits) with live 3D preview on hover and **Select (`A`)** to equip.
+- Mix and match freely with every native wardrobe tab (**Tops**, **Bottoms**, **Footwear**, **Accessories**) — your equipped pieces persist when switching tabs and exiting/re-opening the wardrobe.
+- Can be toggled on or off anytime via **BBC Mod Manager** or **Pause Menu → Mod Settings → Undress → Mandy & Vicki Wardrobe Tab**.
+
+---
+
 ## Building from Source
 
 Requires Rust stable (MSVC toolchain) on Windows:
@@ -138,8 +159,8 @@ python tools/make-release.py `
   --plugin mods/custom-radio/target/release/custom_radio.dll `
   --radio-tools mods/custom-radio/tools `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.1 `
-  --version 0.6.1 `
+  --manager-version 0.3.2 `
+  --version 0.7.0 `
   --out dist
 ```
 
@@ -156,6 +177,10 @@ Mod Settings saves its choices to `mods.ini` in your LARP root folder (the folde
 
 ; Custom Radio & Free Spotify
 custom_radio.on = 1
+
+; Undress, Character Swap & Wardrobe
+undress.on = 1
+wardrobe.mv_tab = 1
 
 ; Classic Mode
 classic_mode.free_combat = 1
