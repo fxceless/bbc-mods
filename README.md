@@ -35,9 +35,78 @@ Mods are loaded via a **universal, version-independent DLL loader** (`bin\xinput
 5. **Mods** tab: Toggle the mods you want and click **Play**. You can also toggle them live in-game under **Pause Menu → Mod Settings**.
 
 - **Automatic updates**: On launch, BBC Mod Manager checks `fxceless/bbc-mods` for newer mod packs (toggleable under **Settings → Updates → Auto-update mods**) and notifies you if a newer `BBC-Mod-Manager.exe` is out (1-click self-update).
-- **Undo anytime**: Click **Restore** on Step 4 to cleanly remove `bin\xinput1_4.dll` and `bin\bbc_mods.dll`. Your `mods.ini` stays saved.
+- **Undo anytime**: Click **Restore** on Step 4 to cleanly remove installed mod DLLs (`xinput1_4.dll`, `bbc_mods.dll`, `bin\mods\custom_radio.dll`). Your `mods.ini` and `custom-radios\` stay saved.
 - **Controls**: Mouse, keyboard (`↑`/`↓`/`←`/`→`, `Enter`, `Esc`, `Q`/`E` for tabs, `P` to play), or controller (D-pad / stick, `A`/`B`, `LB`/`RB`, `Start`).
 - **Requirements**: Windows 10 or 11 (WebView2 runtime, pre-installed on Windows 11). Needs no administrator rights and modifies nothing outside your LARP folder.
+
+---
+
+## Custom Radio & Free Spotify Setup
+
+### Easiest Way: Use the GUI Station Editor (`Edit-Radio-Stations.cmd`)
+
+You do **not** need to edit any text files to create stations or change radio options:
+
+1. In **BBC Mod Manager → Mods → Custom Radio & Free Spotify**, click **Edit Radio Stations** — **or** open your LARP folder and double-click **`custom-radios\Edit-Radio-Stations.cmd`**.
+2. Use the buttons in the window to manage your stations:
+   - **+ Add YouTube Playlist**: Paste any YouTube playlist or video link (the station name auto-fills from YouTube). If `yt-dlp` / `ffmpeg` aren't installed yet, click **Install YouTube Tools** at the bottom once.
+   - **+ Add Local Music Folder**: Pick any existing folder of `MP3 / WAV / FLAC / M4A / AAC / OGG / WMA` songs on your PC, or create a new folder inside `custom-radios\`.
+   - **+ Add Internet Radio**: Paste any direct Icecast / Shoutcast `.mp3` or `.aac` stream URL.
+   - **Free Spotify (Web Player or Desktop)**: Included out of the box — open [open.spotify.com](https://open.spotify.com) in Chrome/Edge/Brave/Firefox (or the free Spotify Desktop app), press Play on a song once so Windows sees Spotify, and select the green **Spotify** icon on the in-game Radio Wheel.
+   - **Settings tab**: Adjust default volume, Shuffle, Radio Clock, Pause in Menu, Cutscene/Phone Ducking, and Headphones (Play on Foot).
+3. Click **Save All Changes**. If the game is already running, apply changes live via **Pause Menu → Mod Settings → Custom Radio → Reload Stations**.
+
+### Manual Way (Without Using the `.CMD`)
+
+Everything the `.CMD` editor does is stored in plain text in **`<LARP folder>\custom-radios\stations.ini`**, which you can open and edit in Notepad at any time:
+
+```ini
+[settings]
+volume = 70
+play_on_foot = 0
+duck_in_cutscenes = 1
+pause_in_menu = 1
+shuffle = 1
+radio_clock = 1
+ytdlp_path =
+ffmpeg_path =
+
+[station.spotify]
+name = Spotify
+type = spotify
+
+[station.my_youtube]
+name = Late Night Drive
+type = youtube
+url = https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID
+shuffle = 1
+
+[station.my_folder]
+name = My MP3s
+type = folder
+path = C:\Users\YourName\Music\ViceCity
+shuffle = 1
+
+[station.lofi]
+name = Vice Lo-Fi FM
+type = stream
+url = https://streams.ilovemusic.de/iloveradio17.mp3
+```
+
+- **Auto-detected local folders**: You can also simply create any subfolder inside `<LARP folder>\custom-radios\` (for example `custom-radios\My Custom Station\`) and drop `.mp3`, `.wav`, `.flac`, `.m4a`, `.aac`, or `.ogg` files into it — every folder with audio files automatically becomes its own Radio Station even without adding it to `stations.ini`.
+
+### In-Game Radio Controls
+
+- **Controller** (while holding **D-Pad Left** with the Radio Wheel open):
+  - **LT / RT** — Previous / Next Track
+  - **R3** (Click Right Stick) — Cycle Volume (`20% / 40% / 70% / 100%`)
+  - **X** — Play / Pause
+- **Keyboard** (works anytime):
+  - **PgUp / PgDn** (or Media Next / Prev) — Next / Previous Track
+  - **Home / End** — Volume Up / Down
+  - **F6** (or Media Play/Pause) — Play / Pause
+  - **[ / ]** — Cycle Custom Stations
+- **Pause Menu → Mod Settings → Custom Radio**: Switch stations, adjust volume, toggle Headphones (Play on Foot), or click **Reload Stations** without restarting the game.
 
 ---
 
@@ -69,8 +138,8 @@ python tools/make-release.py `
   --plugin mods/custom-radio/target/release/custom_radio.dll `
   --radio-tools mods/custom-radio/tools `
   --manager manager/target/release/bbc-mod-manager.exe `
-  --manager-version 0.3.0 `
-  --version 0.6.0 `
+  --manager-version 0.3.1 `
+  --version 0.6.1 `
   --out dist
 ```
 
@@ -84,6 +153,9 @@ Mod Settings saves its choices to `mods.ini` in your LARP root folder (the folde
 
 ```ini
 ; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.
+
+; Custom Radio & Free Spotify
+custom_radio.on = 1
 
 ; Classic Mode
 classic_mode.free_combat = 1
