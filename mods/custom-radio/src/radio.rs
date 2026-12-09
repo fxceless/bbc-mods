@@ -711,25 +711,42 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                         expected_gen: rt.station_gen.load(Ordering::Acquire),
                     });
                 }
+                if last_wheel_progress.elapsed() >= Duration::from_millis(250) {
+                    last_wheel_progress = Instant::now();
+                    if let Some((pos, dur)) = spotify_smtc::live_track_clock_ms() {
+                        ACTIVE_POS_MS.store(pos, Ordering::Relaxed);
+                        ACTIVE_DUR_MS.store(dur, Ordering::Relaxed);
+                        let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
+                        let dur_appeared = np.dur_ms == 0 && dur > 0;
+                        np.pos_ms = pos;
+                        if dur > 0 {
+                            np.dur_ms = dur;
+                        }
+                        if dur_appeared || wheel::is_audio_menu_open() {
+                            wheel::request_redraw();
+                        }
+                    }
+                }
             } else {
                 rt.sink.set_paused(should_pause);
                 if (target_gain - last_gain_sent).abs() > 0.002 {
                     last_gain_sent = target_gain;
                     rt.sink.set_gain(target_gain);
                 }
-                if last_wheel_progress.elapsed() >= Duration::from_millis(500) {
+                if last_wheel_progress.elapsed() >= Duration::from_millis(250) {
                     last_wheel_progress = Instant::now();
                     let pos = rt.current_seek_ms.load(Ordering::Relaxed).saturating_add(rt.sink.played_ms());
                     let dur_now = rt.current_dur_ms.load(Ordering::Relaxed);
                     ACTIVE_POS_MS.store(pos, Ordering::Relaxed);
                     ACTIVE_DUR_MS.store(dur_now, Ordering::Relaxed);
                     let mut np = rt.now_playing.lock().unwrap_or_else(|e| e.into_inner());
+                    let dur_appeared = np.dur_ms == 0 && dur_now > 0;
                     np.pos_ms = pos;
                     if dur_now > 0 {
                         np.dur_ms = dur_now;
                     }
                     np.playing = !should_pause;
-                    if wheel::is_audio_menu_open() {
+                    if dur_appeared || wheel::is_audio_menu_open() {
                         wheel::request_redraw();
                     }
                 }

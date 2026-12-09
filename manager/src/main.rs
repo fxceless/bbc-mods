@@ -214,6 +214,8 @@ struct App {
     larp_release: Mutex<Option<LarpRelease>>,
     /// File path -> (size, modified, sha256): hashing large binaries on every refresh is slow.
     hashes: Mutex<HashMap<PathBuf, (u64, SystemTime, String)>>,
+    /// File path -> (size, modified, has_compiled_in_mods): detects legacy/custom compiled-in `larp.exe`.
+    compiled_mods: Mutex<HashMap<PathBuf, (u64, SystemTime, bool)>>,
     busy: Mutex<bool>,
 }
 
@@ -700,6 +702,55 @@ struct Status {
     auto_update_mods: bool,
     manager_version: &'static str,
     manager_update_available: bool,
+    /// True when `bin\larp.exe` itself has older compiled-in `bbc-mods` hooks (which causes the
+    /// universal DLL loader `xinput1_4.dll` to back off so hooks don't collide).
+    legacy_compiled_exe: bool,
+}
+
+/// Streaming scan for the compiled-in `bbc-mods` marker (`BBC_PAUSE_ENTRIES`) inside an `.exe`.
+/// Returns `true` for ANY older legacy/custom modded `larp.exe` and `false` for stock `larp.exe`.
+fn exe_has_compiled_in_mods(path: &Path) -> bool {
+    const MARKER: &[u8] = b"BBC_PAUSE_ENTRIES";
+    let Ok(mut f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = vec![0u8; 256 * 1024 + MARKER.len()];
+    let mut carry = 0usize;
+    loop {
+        let n = match f.read(&mut buf[carry..]) {
+            Ok(0) => return false,
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        let end = carry + n;
+        if buf[..end].windows(MARKER.len()).any(|w| w == MARKER) {
+            return true;
+        }
+        carry = (MARKER.len() - 1).min(end);
+        buf.copy_within(end - carry..end, 0);
+    }
+}
+
+fn cached_exe_has_compiled_in_mods(app: &App, path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    let Ok(modified) = meta.modified() else {
+        return exe_has_compiled_in_mods(path);
+    };
+    let size = meta.len();
+    {
+        let cache = app.compiled_mods.lock().unwrap();
+        if let Some((s, m, v)) = cache.get(path)
+            && *s == size
+            && *m == modified
+        {
+            return *v;
+        }
+    }
+    let val = exe_has_compiled_in_mods(path);
+    app.compiled_mods.lock().unwrap().insert(path.to_path_buf(), (size, modified, val));
+    val
 }
 
 /// Checks whether `exe_hash` belongs to ANY known modded `larp.exe` in `catalog`.
@@ -793,10 +844,17 @@ fn status(app: &App) -> Status {
     let layout = config.root.as_deref().and_then(find_layout);
     let root = layout.as_ref().map(|l| l.home.clone());
     let exe = layout.as_ref().map(|l| l.exe.clone());
-    let (installed, install_mode, up_to_date) = layout
+    let legacy_compiled_exe = layout.as_ref().is_some_and(|l| {
+        cached_exe_has_compiled_in_mods(app, &l.exe)
+            || file_hash(app, &l.exe).is_some_and(|h| is_known_modded_exe(&catalog, &h))
+    });
+    let (installed, install_mode, mut up_to_date) = layout
         .as_ref()
         .map(|l| detect_install(app, l, &catalog))
         .unwrap_or((None, None, false));
+    if legacy_compiled_exe && install_mode == Some("universal") {
+        up_to_date = false;
+    }
     let exe_name = exe.as_ref().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned());
     let running = exe_name.as_deref().is_some_and(process_running);
     let scripts = layout.as_ref().map(scripts_of).unwrap_or_default();
@@ -832,6 +890,7 @@ fn status(app: &App) -> Status {
         auto_update_mods: config.auto_update_mods,
         manager_version: env!("CARGO_PKG_VERSION"),
         manager_update_available,
+        legacy_compiled_exe,
         catalog,
         catalog_source: source,
     }
@@ -1139,9 +1198,44 @@ fn install_zip(
         fs::read_to_string(&list_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     fs::create_dir_all(&backup).map_err(|e| format!("Could not make the backup folder: {e}"))?;
 
+    // Automatic Legacy -> Universal migration:
+    // If the player previously installed an older compiled-in modded `larp.exe` (via BBC Mod
+    // Manager v0.1/v0.2/v0.4) and we have their clean stock `larp.exe` in `bbc-backup`,
+    // automatically restore stock `larp.exe` before placing the universal DLLs so `xinput1_4.dll`
+    // does NOT back off and skip loading `bbc_mods.dll` / `custom_radio.dll`!
+    let cur_ver = version_in(&build_line(layout)).map(|(a, b, c)| format!("{a}.{b}.{c}"));
+    if is_universal
+        && (exe_has_compiled_in_mods(&layout.exe)
+            || sha256_file(&layout.exe).is_ok_and(|h| is_known_modded_exe(cat, &h)))
+        && let Ok(rel_exe) = layout.exe.strip_prefix(root)
+    {
+        let bak_exe = backup.join(rel_exe);
+        let bak_ver = list.launcher_version.as_deref().and_then(parse_version);
+        let cur_v = cur_ver.as_deref().and_then(parse_version);
+        let version_ok = match (cur_v, bak_ver) {
+            (Some(c), Some(b)) => c == b,
+            _ => true,
+        };
+        if version_ok && bak_exe.is_file() && !exe_has_compiled_in_mods(&bak_exe) {
+            progress("Restoring stock launcher for Universal mods", 0, plan.len() as u64);
+            let tmp_exe = temp_sibling(&layout.exe, ".bbc-stock");
+            if fs::copy(&bak_exe, &tmp_exe).is_ok() {
+                if rename_with_retry(&tmp_exe, &layout.exe).is_ok() {
+                    let key = rel_exe.to_string_lossy().replace('\\', "/");
+                    list.replaced.retain(|k| !k.eq_ignore_ascii_case(&key));
+                    list.launcher_version = None;
+                    list.launcher_exe_sha256 = None;
+                    let _ = fs::remove_file(&bak_exe);
+                    let _ = fs::write(&list_path, serde_json::to_string_pretty(&list).unwrap_or_default());
+                } else {
+                    let _ = fs::remove_file(&tmp_exe);
+                }
+            }
+        }
+    }
+
     // Audit Bug #1 fix: if user updated LARP manually since an earlier legacy install, refresh the backup
     // to the new stock exe instead of clinging to an older LARP version's exe!
-    let cur_ver = version_in(&build_line(layout)).map(|(a, b, c)| format!("{a}.{b}.{c}"));
     if has_exe
         && let Ok(cur_exe_hash) = sha256_file(&layout.exe)
         && !is_known_modded_exe(cat, &cur_exe_hash)
@@ -1469,6 +1563,7 @@ async fn update_larp(handle: AppHandle, app: State<'_, App>) -> Result<Status, S
     let _ = fs::remove_file(&tmp);
     res?;
     app.hashes.lock().unwrap().clear();
+    app.compiled_mods.lock().unwrap().clear();
     Ok(status(&app))
 }
 
@@ -1616,6 +1711,7 @@ async fn install_online(handle: AppHandle, app: State<'_, App>) -> Result<Status
     let _ = fs::remove_file(&tmp);
     result?;
     app.hashes.lock().unwrap().clear();
+    app.compiled_mods.lock().unwrap().clear();
     Ok(status(&app))
 }
 
@@ -1664,6 +1760,7 @@ async fn install_file(
         .await
         .map_err(|e| e.to_string())??;
     app.hashes.lock().unwrap().clear();
+    app.compiled_mods.lock().unwrap().clear();
     Ok(serde_json::json!({ "status": status(&app) }))
 }
 
@@ -1674,6 +1771,7 @@ async fn restore(app: State<'_, App>) -> Result<Status, String> {
     refuse_if_running(&app)?;
     restore_backup(&layout)?;
     app.hashes.lock().unwrap().clear();
+    app.compiled_mods.lock().unwrap().clear();
     Ok(status(&app))
 }
 
@@ -1780,6 +1878,7 @@ fn main() {
         catalog: Mutex::new((built_in_catalog(), "built-in")),
         larp_release: Mutex::new(None),
         hashes: Mutex::new(HashMap::new()),
+        compiled_mods: Mutex::new(HashMap::new()),
         busy: Mutex::new(false),
     };
     tauri::Builder::default()
@@ -1954,6 +2053,35 @@ mod tests {
         // Clicking Restore must NOT overwrite v1.2.4 with v1.2.3!
         restore_backup(&l).unwrap();
         assert_eq!(fs::read(dir.join("bin").join("larp.exe")).unwrap(), b"STOCK_124");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_compiled_in_exe_migrates_automatically_to_stock_on_universal_install() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-migrate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::write(dir.join("BUILD.txt"), "LARP v1.2.3 (FULL - Windows NVIDIA (main))\r\n").unwrap();
+        fs::write(dir.join("bin").join("larp.exe"), b"CLEAN_STOCK_123").unwrap();
+        let l = find_layout(&dir).unwrap();
+        let cat = built_in_catalog();
+        let none = |_: &str, _: u64, _: u64| {};
+
+        // 1) Simulate old legacy BBC Mod Manager installing a compiled-in modded larp.exe.
+        let zp = dir.join("legacy.zip");
+        let mut z = zip::ZipWriter::new(fs::File::create(&zp).unwrap());
+        z.start_file("bin/larp.exe", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"OLD_MODDED_EXE_WITH_BBC_PAUSE_ENTRIES_INSIDE").unwrap();
+        z.finish().unwrap();
+        install_zip(&none, &l, &cat, &zp).unwrap();
+        assert!(exe_has_compiled_in_mods(&l.exe));
+
+        // 2) Now upgrade via Universal zip: stock larp.exe MUST be restored automatically from bbc-backup!
+        install_zip(&none, &l, &cat, &make_universal_zip(&dir, "univ.zip", b"PAYLOAD_V6")).unwrap();
+        assert!(!exe_has_compiled_in_mods(&l.exe));
+        assert_eq!(fs::read(&l.exe).unwrap(), b"CLEAN_STOCK_123");
+        assert_eq!(fs::read(dir.join("bin").join("xinput1_4.dll")).unwrap(), b"LOADER");
+        assert_eq!(fs::read(dir.join("bin").join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
         fs::remove_dir_all(&dir).unwrap();
     }
 

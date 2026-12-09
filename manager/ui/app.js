@@ -118,6 +118,7 @@ function renderChip() {
   const c = $("chip");
   c.replaceChildren();
   if (!S.root) { c.className = "chip bad"; c.append("Launcher folder not picked"); return; }
+  if (S.legacy_compiled_exe) { c.className = "chip warn"; c.append("Needs stock ", el("b", null, "larp.exe")); return; }
   const modeTag = S.install_mode === "universal" ? " (Universal)" : "";
   if (S.installed && S.up_to_date) { c.className = "chip ok"; c.append("Mod support ", el("b", null, "v" + S.installed + modeTag)); return; }
   if (S.installed) { c.className = "chip warn"; c.append("Update ready ", el("b", null, "v" + S.catalog.version)); return; }
@@ -138,6 +139,14 @@ function renderMods() {
   const goInstall = (label) => { const b = el("button", null, label); b.onclick = () => setTab("install"); return b; };
   if (!S.root) {
     notice.append(el("span", null, "First, show the manager where your launcher is."), goInstall("Set up"));
+    notice.hidden = false;
+  } else if (S.legacy_compiled_exe) {
+    const fixBtn = el("button", null, "Install Stock LARP");
+    fixBtn.onclick = () => installStockLarp();
+    notice.append(
+      el("span", null, "Your bin\\larp.exe has older compiled-in mods, which blocks new Universal mods (like Custom Radio). Swap in stock larp.exe (keeps mods, custom radios & saves):"),
+      fixBtn
+    );
     notice.hidden = false;
   } else if (!S.installed) {
     notice.append(el("span", null, "Mod support isn't installed yet, so these switches do nothing in game."), goInstall("Install"));
@@ -264,7 +273,13 @@ function renderInstall() {
   const ubtn = $("btn-update-larp");
   if (S.larp_update) {
     ls.hidden = false;
-    if (S.larp_update.available) {
+    if (S.legacy_compiled_exe) {
+      ls.textContent = `Older compiled-in modded larp.exe detected — click Install Stock LARP (v${S.larp_update.latest}) so Universal mods like Custom Radio load properly (keeps mods, custom radios & saves).`;
+      ls.className = "state warn";
+      ubtn.hidden = false;
+      ubtn.textContent = `Install Stock v${S.larp_update.latest}`;
+      ubtn.disabled = busy || S.running || !S.larp_update.asset_name;
+    } else if (S.larp_update.available) {
       ls.textContent = `LARP v${S.larp_update.current} installed — v${S.larp_update.latest} is out (updates LARP while keeping your mods, custom radios & saves).`;
       ls.className = "state warn";
       ubtn.hidden = false;
@@ -286,6 +301,7 @@ function renderInstall() {
   const modeLabel = S.install_mode === "universal" ? " (Universal DLL — survives LARP updates)" : "";
   if (!S.root) { st.textContent = "Pick your launcher folder first."; st.className = "state"; }
   else if (blocked && !S.installed) { st.textContent = S.launcher.message; st.className = "state bad"; }
+  else if (S.legacy_compiled_exe) { st.textContent = "Older compiled-in modded larp.exe is still in bin\\ — click Install/Update (restores backup) or Install Stock LARP in Step 1 so Custom Radio loads."; st.className = "state warn"; btn = "Update"; }
   else if (S.installed && S.up_to_date) { st.textContent = `Installed: v${S.installed}${modeLabel}. You're all set.`; st.className = "state ok"; btn = "Reinstall"; }
   else if (S.installed === "mismatch") { st.textContent = "Installed mod exe does not match this LARP version. Update or install universal mod support."; st.className = "state warn"; btn = "Update"; }
   else if (S.installed) { st.textContent = `v${S.installed}${modeLabel} installed. v${S.catalog.version} is out.`; st.className = "state warn"; btn = "Update"; }
@@ -560,24 +576,36 @@ async function pickFolder() {
 }
 
 async function updateLarp() {
-  if (busy || !S || !S.larp_update || !S.larp_update.available) return;
+  if (busy || !S || !S.larp_update) return;
+  if (!S.larp_update.available && !S.legacy_compiled_exe) return;
+  const title = S.legacy_compiled_exe
+    ? `Install stock LARP v${S.larp_update.latest}?`
+    : `Update LARP to v${S.larp_update.latest}?`;
   const ok = await confirmBox(
-    `Update LARP to v${S.larp_update.latest}?`,
-    `Downloads official LARP v${S.larp_update.latest} from github.com/larpcity/larp and updates your folder in place. Your mods, mods.ini, custom radios, saves and shader cache stay untouched.`,
-    "Update LARP"
+    title,
+    `Downloads official stock LARP v${S.larp_update.latest} from github.com/larpcity/larp and updates your folder in place. Your Universal mods, mods.ini, custom radios, saves and shader cache stay untouched.`,
+    S.legacy_compiled_exe ? "Install Stock LARP" : "Update LARP"
   );
   if (!ok) return;
   setBusy(true);
   progress(true, "Checking larpcity/larp releases", 0, 0);
   try {
     S = await call("update_larp");
-    banner(`LARP updated to v${S.larp_update ? S.larp_update.current : ""}`, "Your mods, custom radios and saves were kept.");
+    banner(`Stock LARP v${S.larp_update ? S.larp_update.current : ""} ready`, "Your mods, custom radios and saves were kept.");
   } catch {
     banner("LARP update failed", "See the message on the right.", true);
   } finally {
     progress(false);
     setBusy(false);
   }
+}
+
+async function installStockLarp() {
+  if (busy) return;
+  if (!S || !S.larp_update) {
+    try { S = await call("check_larp_update"); render(); } catch { setTab("install"); return; }
+  }
+  await updateLarp();
 }
 
 async function install() {
@@ -735,6 +763,7 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
         || s.running !== S.running
         || s.installed !== S.installed
         || s.install_mode !== S.install_mode
+        || s.legacy_compiled_exe !== S.legacy_compiled_exe
         || (s.larp_update && s.larp_update.latest) !== (S.larp_update && S.larp_update.latest)
         || JSON.stringify(s.switches) !== JSON.stringify(S.switches);
       S = s;

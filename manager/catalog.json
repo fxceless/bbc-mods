@@ -1,5 +1,5 @@
 {
-  "version": "0.6.0",
+  "version": "0.6.1",
   "base": "LarpCity (Universal)",
   "package": null,
   "previous": [],
@@ -16,7 +16,7 @@
     {
       "id": "custom-radio",
       "name": "Custom Radio & Free Spotify",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "tag": "AUDIO",
       "always_on": false,
       "description": "Adds native Spotify, YouTube, and Local Music stations straight into GTA 6's Radio Wheel with custom icons, live song info, stock-matched car volume, and automatic ducking during phone calls and cutscenes. Works with Free Spotify (open.spotify.com or Desktop), YouTube playlists/videos, and local MP3/WAV/FLAC/M4A folders. Hold D-pad Left on the Radio Wheel: LT/RT Skip, R3 Volume, X Pause.",

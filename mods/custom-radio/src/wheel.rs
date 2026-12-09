@@ -21,13 +21,15 @@ const RVA_NATIVES_LOCK_FN: usize = 0x0000_4B40;
 const ENTRY_NATIVES_LOCK_FN: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56];
 const RVA_NATIVES_LOCK_OBJ: usize = 0x0AAD_44E0;
 
-// WeaponWheelRoot offsets (verified in rootmap.txt).
+// WeaponWheelRoot offsets (verified in rootmap.txt & qs_strings.txt).
 const R_SONG_TITLE: usize = 0x0B8;
 const R_ARTIST_NAME: usize = 0x0BC;
 const R_AUDIO_ENABLED: usize = 0x0C0;
 const R_PLAYBACK_BAR_VIS: usize = 0x0E2;
 const R_SKIP_AVAIL: usize = 0x0E3;
-const R_PLAYBACK_NORM: usize = 0x0EC;
+const R_TIME_PLAYED: usize = 0x0E4; // u32 FullMilliseconds (rage::fwuiTimeStringValueConversion)
+const R_TIME_REMAINING: usize = 0x0E8; // u32 FullMilliseconds (rage::fwuiTimeStringValueConversion)
+const R_PLAYBACK_NORM: usize = 0x0EC; // f32 0.0..=1.0
 const R_FOCUSED_TRAY: usize = 0x100;
 const R_ITEM_COUNTER: usize = 0x118;
 const R_QUICK_LEFT: usize = 0x190;
@@ -306,21 +308,32 @@ fn is_valid_root(r: usize) -> bool {
     if tl == 0 || tl != tr {
         return false;
     }
-    // Critical safety invariant: NONE of the fields we ever write (`0x0B8..0x0C8`, `0x0E0..0x0F0`)
-    // may hold a 64-bit heap/code pointer! This makes pointer corruption mathematically impossible.
+    // Critical safety invariant: NONE of the header fields we write (`0x0B8..0x0C8`) may hold
+    // a 64-bit heap/code pointer! Note: DO NOT run `looks_like_ptr64` on `0x0E0..0x0F0`, because
+    // `R_TIME_PLAYED` (u32 ms at +0x0E4) shifted into the high dword of +0x0E0 naturally produces
+    // values like `0x0000_2710_0101_0000` which look like 48-bit addresses when playback > 0ms!
+    // Instead we strictly validate the exact bool/u32/f32 fields at +0x0C0 and +0x0E2..+0x0EC.
     if read::<u64>(r + R_SONG_TITLE).is_none_or(looks_like_ptr64)
         || read::<u64>(r + R_AUDIO_ENABLED).is_none_or(looks_like_ptr64)
-        || read::<u64>(r + (R_PLAYBACK_BAR_VIS & !7)).is_none_or(looks_like_ptr64)
-        || read::<u64>(r + (R_PLAYBACK_NORM & !7)).is_none_or(looks_like_ptr64)
     {
         return false;
     }
-    // Sanity-check known boolean & float fields at their exact offsets.
+    // Sanity-check known boolean, millisecond timer, and normalized progress fields at their exact offsets.
     let b_en = read::<u8>(r + R_AUDIO_ENABLED).unwrap_or(2);
     let b_bar = read::<u8>(r + R_PLAYBACK_BAR_VIS).unwrap_or(2);
     let b_skip = read::<u8>(r + R_SKIP_AVAIL).unwrap_or(2);
+    let t_play = read::<u32>(r + R_TIME_PLAYED).unwrap_or(u32::MAX);
+    let t_rem = read::<u32>(r + R_TIME_REMAINING).unwrap_or(u32::MAX);
     let norm = read::<f32>(r + R_PLAYBACK_NORM).unwrap_or(-1.0);
-    b_en <= 1 && b_bar <= 1 && b_skip <= 1 && norm.is_finite() && (-0.01..=1.01).contains(&norm)
+    // Reject absurd values (> 24h in ms = 86_400_000) so misaligned pointer halves can never pass.
+    const MAX_MS_24H: u32 = 86_400_000;
+    b_en <= 1
+        && b_bar <= 1
+        && b_skip <= 1
+        && t_play <= MAX_MS_24H
+        && t_rem <= MAX_MS_24H
+        && norm.is_finite()
+        && (-0.01..=1.01).contains(&norm)
 }
 
 fn record_root(cand: usize, via: &str) {
@@ -443,7 +456,15 @@ pub fn on_wheel_refresh(is_object: bool, addr: usize) {
 
     if matches!(
         off,
-        R_SONG_TITLE | R_ARTIST_NAME | R_AUDIO_ENABLED | R_PLAYBACK_BAR_VIS | R_SKIP_AVAIL | R_PLAYBACK_NORM | R_FOCUSED_TRAY
+        R_SONG_TITLE
+            | R_ARTIST_NAME
+            | R_AUDIO_ENABLED
+            | R_PLAYBACK_BAR_VIS
+            | R_SKIP_AVAIL
+            | R_TIME_PLAYED
+            | R_TIME_REMAINING
+            | R_PLAYBACK_NORM
+            | R_FOCUSED_TRAY
     ) {
         AUDIO_MENU_OPEN.store(true, Ordering::Release);
         AUDIO_MENU_SEEN_MS.store(ms() as u64, Ordering::Relaxed);
@@ -498,8 +519,16 @@ fn apply_field(r: usize, off: usize, np: &NowPlaying) {
         }
         R_ARTIST_NAME => write(r + R_ARTIST_NAME, ARTIST_HASH.load(Ordering::Acquire)),
         R_AUDIO_ENABLED => write(r + R_AUDIO_ENABLED, 1u8),
-        R_PLAYBACK_BAR_VIS => write(r + R_PLAYBACK_BAR_VIS, u8::from(np.dur_ms > 0)),
+        R_PLAYBACK_BAR_VIS => write(r + R_PLAYBACK_BAR_VIS, u8::from(np.skippable || np.dur_ms > 0)),
         R_SKIP_AVAIL => write(r + R_SKIP_AVAIL, u8::from(np.skippable)),
+        R_TIME_PLAYED => {
+            let played_ms = if np.dur_ms > 0 { np.pos_ms.min(np.dur_ms) } else { np.pos_ms };
+            write(r + R_TIME_PLAYED, played_ms.min(86_399_000) as u32);
+        }
+        R_TIME_REMAINING => {
+            let rem_ms = if np.dur_ms > 0 { np.dur_ms.saturating_sub(np.pos_ms) } else { 0 };
+            write(r + R_TIME_REMAINING, rem_ms.min(86_399_000) as u32);
+        }
         R_PLAYBACK_NORM => {
             let norm = if np.dur_ms > 0 {
                 (np.pos_ms as f32 / np.dur_ms as f32).clamp(0.0, 1.0)
@@ -545,7 +574,16 @@ pub fn redraw_if_needed() {
     NEED_REDRAW.store(false, Ordering::Release);
 
     IN_OUR_REFRESH.with(|f| f.set(true));
-    for &off in &[R_SONG_TITLE, R_ARTIST_NAME, R_AUDIO_ENABLED, R_PLAYBACK_BAR_VIS, R_SKIP_AVAIL, R_PLAYBACK_NORM] {
+    for &off in &[
+        R_SONG_TITLE,
+        R_ARTIST_NAME,
+        R_AUDIO_ENABLED,
+        R_PLAYBACK_BAR_VIS,
+        R_SKIP_AVAIL,
+        R_TIME_PLAYED,
+        R_TIME_REMAINING,
+        R_PLAYBACK_NORM,
+    ] {
         apply_field(r, off, &np);
         refresh_field(r + off);
     }

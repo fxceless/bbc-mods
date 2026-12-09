@@ -15,8 +15,9 @@
 //!    phone-call / cutscene ducking without touching `NPSMSvc`.
 
 use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::Media::Control::{
@@ -47,6 +48,135 @@ static WE_MODIFIED_VOL: AtomicBool = AtomicBool::new(false);
 static LAST_LOGGED_BACKEND: Mutex<String> = Mutex::new(String::new());
 static SMTC_PROBE_DONE: AtomicBool = AtomicBool::new(false);
 static SMTC_AVAILABLE: AtomicBool = AtomicBool::new(false);
+
+struct TrackClock {
+    key: String,
+    elapsed_ms: u64,
+    dur_ms: u64,
+    playing: bool,
+    last_tick: Instant,
+}
+
+static TRACK_CLOCK: Mutex<Option<TrackClock>> = Mutex::new(None);
+static DUR_CACHE: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+static DUR_INFLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn dur_cache() -> &'static Mutex<HashMap<String, u64>> {
+    DUR_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn dur_inflight() -> &'static Mutex<HashSet<String>> {
+    DUR_INFLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn lookup_itunes_duration_ms(artist: &str, title: &str) -> Option<u64> {
+    let query = format!("{artist} {title}");
+    let url = format!(
+        "https://itunes.apple.com/search?term={}&entity=song&limit=1",
+        crate::util::url_encode(&query)
+    );
+    let resp = crate::util::http_request("GET", &url, &[], None, 2500).ok()?;
+    if resp.status != 200 {
+        return None;
+    }
+    let root = crate::util::Json::parse(&resp.text())?;
+    let results = root.get("results")?.as_arr()?;
+    let ms = results.first()?.get("trackTimeMillis")?.as_u64()?;
+    if (5_000..=7_200_000).contains(&ms) { Some(ms) } else { None }
+}
+
+fn update_direct_track_clock(artist: &str, title: &str, playing: bool) -> (u64, u64) {
+    let is_real_track = !title.is_empty()
+        && !title.eq_ignore_ascii_case("spotify")
+        && !artist.eq_ignore_ascii_case("paused")
+        && !artist.eq_ignore_ascii_case("connecting...");
+
+    let now = Instant::now();
+    if !is_real_track {
+        let mut g = TRACK_CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = g.as_mut() {
+            if c.playing {
+                let dt = now.saturating_duration_since(c.last_tick).as_millis() as u64;
+                c.elapsed_ms = c.elapsed_ms.saturating_add(dt);
+                if c.dur_ms > 0 {
+                    c.elapsed_ms = c.elapsed_ms.min(c.dur_ms);
+                }
+            }
+            c.playing = false;
+            c.last_tick = now;
+            return (c.elapsed_ms, c.dur_ms);
+        }
+        return (0, 0);
+    }
+
+    let key = format!("{} - {}", artist.trim(), title.trim());
+    let cached_dur = dur_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied();
+    if cached_dur.is_none() {
+        let mut inf = dur_inflight().lock().unwrap_or_else(|e| e.into_inner());
+        if inf.insert(key.clone()) {
+            let a = artist.trim().to_string();
+            let t = title.trim().to_string();
+            let k = key.clone();
+            let _ = std::thread::Builder::new().name("custom-radio-dur-lookup".into()).spawn(move || {
+                let ms = lookup_itunes_duration_ms(&a, &t).unwrap_or(0);
+                dur_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(k.clone(), ms);
+                dur_inflight().lock().unwrap_or_else(|e| e.into_inner()).remove(&k);
+                if ms > 0 {
+                    let mut cg = TRACK_CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(c) = cg.as_mut()
+                        && c.key == k
+                    {
+                        c.dur_ms = ms;
+                    }
+                }
+            });
+        }
+    }
+
+    let mut g = TRACK_CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    match g.as_mut() {
+        Some(c) if c.key == key => {
+            if c.playing {
+                let dt = now.saturating_duration_since(c.last_tick).as_millis() as u64;
+                c.elapsed_ms = c.elapsed_ms.saturating_add(dt);
+                if c.dur_ms > 0 {
+                    c.elapsed_ms = c.elapsed_ms.min(c.dur_ms);
+                }
+            }
+            if c.dur_ms == 0
+                && let Some(d) = cached_dur
+                && d > 0
+            {
+                c.dur_ms = d;
+            }
+            c.playing = playing;
+            c.last_tick = now;
+            (c.elapsed_ms, c.dur_ms)
+        }
+        _ => {
+            let dur = cached_dur.unwrap_or(0);
+            *g = Some(TrackClock { key, elapsed_ms: 0, dur_ms: dur, playing, last_tick: now });
+            (0, dur)
+        }
+    }
+}
+
+/// Returns smoothly interpolated `(pos_ms, dur_ms)` for Spotify when using the Direct Win32/WASAPI
+/// fallback (or from the most recent SMTC timeline sample).
+pub fn live_track_clock_ms() -> Option<(u64, u64)> {
+    let mut g = TRACK_CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let c = g.as_mut()?;
+    let now = Instant::now();
+    if c.playing {
+        let dt = now.saturating_duration_since(c.last_tick).as_millis() as u64;
+        c.elapsed_ms = c.elapsed_ms.saturating_add(dt);
+        if c.dur_ms > 0 {
+            c.elapsed_ms = c.elapsed_ms.min(c.dur_ms);
+        }
+    }
+    c.last_tick = now;
+    Some((c.elapsed_ms, c.dur_ms))
+}
 
 thread_local! {
     static SMTC_MGR: OnceCell<GlobalSystemMediaTransportControlsSessionManager> = const { OnceCell::new() };
@@ -485,10 +615,24 @@ pub fn query_now_playing(station_name: &str) -> Option<NowPlaying> {
             }
         };
 
+        let final_title = if title.is_empty() { "Spotify".to_string() } else { title };
+        let final_artist = if artist.is_empty() { source_fallback.to_string() } else { artist };
+        // Keep TrackClock synced with SMTC timeline so 4 Hz UI wheel updates tick smoothly between polls.
+        {
+            let mut g = TRACK_CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+            *g = Some(TrackClock {
+                key: format!("{final_artist} - {final_title}"),
+                elapsed_ms: pos_ms,
+                dur_ms,
+                playing,
+                last_tick: Instant::now(),
+            });
+        }
+
         return Some(NowPlaying {
             station: station_name.to_string(),
-            title: if title.is_empty() { "Spotify".into() } else { title },
-            artist: if artist.is_empty() { source_fallback.into() } else { artist },
+            title: final_title,
+            artist: final_artist,
             pos_ms,
             dur_ms,
             playing,
@@ -510,12 +654,13 @@ pub fn query_now_playing(station_name: &str) -> Option<NowPlaying> {
         } else {
             wasapi.as_ref().map(|(_, a)| *a).unwrap_or(title_playing)
         };
+        let (pos_ms, dur_ms) = update_direct_track_clock(&artist, &title, playing);
         return Some(NowPlaying {
             station: station_name.to_string(),
             title,
             artist,
-            pos_ms: 0,
-            dur_ms: 0,
+            pos_ms,
+            dur_ms,
             playing,
             skippable: true,
         });

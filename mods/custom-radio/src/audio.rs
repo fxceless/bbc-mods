@@ -533,6 +533,35 @@ pub fn decode_with_ffmpeg(
     Ok(finished)
 }
 
+fn probe_ffmpeg_duration_ms(ffmpeg: &Path, input: &str) -> u64 {
+    let Ok(out) = Command::new(ffmpeg)
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(["-hide_banner", "-i", input])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+    else {
+        return 0;
+    };
+    let text = String::from_utf8_lossy(&out.stderr);
+    // Matches `Duration: HH:MM:SS.cc,` in ffmpeg's stderr metadata summary.
+    let Some(pos) = text.find("Duration:") else { return 0 };
+    let rest = text[pos + 9..].trim_start();
+    let token = rest.split([',', ' ', '\r', '\n']).next().unwrap_or("");
+    let parts: Vec<&str> = token.split(':').collect();
+    if parts.len() != 3 {
+        return 0;
+    }
+    let h: f64 = parts[0].parse().unwrap_or(-1.0);
+    let m: f64 = parts[1].parse().unwrap_or(-1.0);
+    let s: f64 = parts[2].parse().unwrap_or(-1.0);
+    if h < 0.0 || m < 0.0 || s < 0.0 {
+        return 0;
+    }
+    ((h * 3600.0 + m * 60.0 + s) * 1000.0).round() as u64
+}
+
 /// Decodes a local file: prefers Media Foundation (native, zero child processes for MP3/WAV/FLAC/M4A/AAC/WMA)
 /// and automatically falls back to `ffmpeg.exe` for formats like OGG/Opus if MF doesn't have a codec installed.
 pub fn decode_local_file(
@@ -552,14 +581,28 @@ pub fn decode_local_file(
         .is_some_and(|e| e.eq_ignore_ascii_case("ogg") || e.eq_ignore_ascii_case("opus"));
 
     if is_ogg_opus && let Some(ff) = ffmpeg {
-        seek_out_ms.store(0, Ordering::Relaxed);
-        return decode_with_ffmpeg(ff, &s, 0, ring, my_gen, stop);
+        let dur = probe_ffmpeg_duration_ms(ff, &s);
+        if dur > 0 {
+            dur_out_ms.store(dur, Ordering::Relaxed);
+        }
+        let clamped_seek = if seek_ms > 500 && dur > 5_000 {
+            let cs = seek_ms % dur;
+            if dur.saturating_sub(cs) < 3_000 { 0 } else { cs }
+        } else {
+            0
+        };
+        seek_out_ms.store(clamped_seek, Ordering::Relaxed);
+        return decode_with_ffmpeg(ff, &s, clamped_seek, ring, my_gen, stop);
     }
     match decode_with_media_foundation(&s, seek_ms, ring, my_gen, stop, dur_out_ms, seek_out_ms) {
         Ok(done) => Ok(done),
         Err(mf_err) => {
             if let Some(ff) = ffmpeg {
                 tracing::info!("custom-radio: MF failed ({mf_err}), falling back to ffmpeg");
+                let dur = probe_ffmpeg_duration_ms(ff, &s);
+                if dur > 0 {
+                    dur_out_ms.store(dur, Ordering::Relaxed);
+                }
                 seek_out_ms.store(0, Ordering::Relaxed);
                 decode_with_ffmpeg(ff, &s, 0, ring, my_gen, stop)
             } else {
