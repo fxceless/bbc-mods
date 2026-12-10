@@ -56,7 +56,11 @@ const RVA_COMP_TABLE: usize = 0x0ABB_EED8;
 const RVA_COMP_POOL: usize = 0x0ABB_EEE8;
 const RVA_UI_REFRESH_FIELD: usize = 0x044D_1200;
 const RVA_UI_REFRESH_OBJECT: usize = 0x044D_11D0;
+const RVA_IS_WHEEL_UP: usize = 0x0012_AC20;
+const RVA_UI_SCREENS: usize = 0x0999_ABD8;
+const RVA_QUICK_SELECT_STATE: usize = 0x09DC_62D0;
 const RVA_PAD_SET_BUTTON: usize = 0x0439_EEB0;
+const IS_WHEEL_UP_ENTRY: &[u8] = &[0x48, 0x8B, 0x05, 0xB1, 0xFF, 0x86, 0x09, 0x0F, 0xB7, 0x50, 0x28];
 const PAD_SET_BUTTON_ENTRY: &[u8] = &[0xB8, 0x01, 0x00, 0x00, 0x00, 0xC4, 0xE2, 0x69, 0xF7, 0xC0];
 
 /// Entry bytes checked before anything is called (another game build leaves the mod off).
@@ -64,6 +68,7 @@ const ENTRIES: &[(usize, &[u8])] = &[
     (RVA_PUT_PIECE, &[0x41, 0x57, 0x41, 0x56, 0x56]),
     (RVA_UI_REFRESH_FIELD, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89]),
     (RVA_UI_REFRESH_OBJECT, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89]),
+    (RVA_IS_WHEEL_UP, IS_WHEEL_UP_ENTRY),
     (RVA_PAD_SET_BUTTON, PAD_SET_BUTTON_ENTRY),
 ];
 
@@ -118,6 +123,8 @@ const TAB_CLOTHES: u8 = 2;
 // ioPad::SetButton indices verified from ioPad::Update (0x7a432b..0x7a444e).
 const PAD_BTN_LB: u32 = 2;
 const PAD_BTN_RB: u32 = 3;
+const PAD_BTN_B: u32 = 5;
+const PAD_BTN_A: u32 = 6;
 const PAD_BTN_DPAD_DOWN: u32 = 14;
 
 /// Fixed 6 dedicated Clothing wheel slots (0..5; slots 6..7 stay empty on the Clothing wheel page).
@@ -168,16 +175,26 @@ static SLOT_TILE: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
 static TAB_STATE: AtomicU8 = AtomicU8::new(TAB_WEAPONS);
 /// Keep swallowing HUD_QUICK_SELECT until this timestamp (ms) after wheel close from CLOTHES tab.
 static CLOTHING_SWALLOW_UNTIL: AtomicU64 = AtomicU64::new(0);
-/// Timestamp (ms) when WHEEL_HELD dropped from true -> false (safety fallback to exit CLOTHES tab).
-static WHEEL_RELEASED_AT: AtomicU64 = AtomicU64::new(0);
+/// Timestamp (ms) when `HUD_QUICK_SELECT` was first observed closed while on CLOTHES tab (safety fallback).
+static WHEEL_CLOSED_AT: AtomicU64 = AtomicU64::new(0);
 /// Original trampoline for ioPad::SetButton (0x0439_EEB0).
 static ORIG_PAD_SET_BUTTON: AtomicUsize = AtomicUsize::new(0);
-/// Active ioPad* that currently holds LB / Tab.
+/// Active ioPad* currently driving wheel inputs.
 static WHEEL_PAD: AtomicUsize = AtomicUsize::new(0);
 /// Swallow RB until physical release when transitioning ITEMS -> CLOTHES.
 static SWALLOW_RB: AtomicBool = AtomicBool::new(false);
+/// Swallow A / D-pad Down until physical release when toggling clothing on the CLOTHES tab.
+static SWALLOW_A: AtomicBool = AtomicBool::new(false);
+static SWALLOW_DOWN: AtomicBool = AtomicBool::new(false);
 static WAS_RB: AtomicBool = AtomicBool::new(false);
+static WAS_A: AtomicBool = AtomicBool::new(false);
 static WAS_DOWN: AtomicBool = AtomicBool::new(false);
+static WAS_B: AtomicBool = AtomicBool::new(false);
+/// True if the player already pressed D-pad Down on the currently focused clothing slot
+/// (so closing the wheel afterward does not double-toggle the same slot back).
+static USED_IN_FOCUS: AtomicBool = AtomicBool::new(false);
+/// True if the player pressed B (Back/Cancel) to dismiss the wheel without toggling the hovered slot.
+static WHEEL_CANCELLED: AtomicBool = AtomicBool::new(false);
 /// Tiles refreshed before the root was confirmed in this burst (processed by `fill_pending`), and when.
 static PENDING: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
 static PENDING_AT: AtomicU64 = AtomicU64::new(0);
@@ -197,7 +214,7 @@ static SELECT: AtomicU8 = AtomicU8::new(255);
 static NEED_REDRAW: AtomicBool = AtomicBool::new(false);
 /// Switched into CLOTHES tab via RB: redraw top bar + all 8 tiles + root fields at the next safe moment.
 static NEED_FULL_REDRAW: AtomicBool = AtomicBool::new(false);
-/// 1 = use (take off / put on) from pad hook, while the wheel is held on the CLOTHES tab.
+/// 1 = use (take off / put on) from pad hook, while the wheel is open on the CLOTHES tab.
 static INPUT: AtomicU8 = AtomicU8::new(0);
 static WHEEL_HELD: AtomicBool = AtomicBool::new(false);
 static LOGS: AtomicU32 = AtomicU32::new(0);
@@ -532,6 +549,53 @@ fn on_clothes_tab() -> bool {
     TAB_STATE.load(Ordering::Relaxed) == TAB_CLOTHES
 }
 
+/// Queries GTA 6's native `HUD_QUICK_SELECT` screen-active check (`0x14012AC20`) and
+/// quick-select active flag (`[base + 0x09DC_62D0] + 0xC`, ORed in by `0x1411764B0` / `0x1420E6350`).
+fn wheel_screen_active() -> bool {
+    let b = base();
+    if b == 0 {
+        return false;
+    }
+    if read::<usize>(b + RVA_QUICK_SELECT_STATE)
+        .filter(|&p| p != 0)
+        .and_then(|p| read::<u8>(p + 0xC))
+        .is_some_and(|v| v != 0)
+    {
+        return true;
+    }
+    let Some(mgr) = read::<usize>(b + RVA_UI_SCREENS) else { return false };
+    if mgr == 0 {
+        return false;
+    }
+    // SAFETY: entry bytes of `RVA_IS_WHEEL_UP` verified at install; pure read-only query of
+    // the UI screen manager singleton checked non-null above.
+    unsafe {
+        let f: extern "win64" fn() -> u8 = std::mem::transmute(b + RVA_IS_WHEEL_UP);
+        f() != 0
+    }
+}
+
+/// True when the live `WeaponWheelRoot` reports an active focused slot (`_focusedIndex < FOCUS_NONE`).
+/// Measured across live runs: `_focusedIndex` is `0..=7` while the wheel is open and `0xA` (`FOCUS_NONE`)
+/// when closed — works identically for both `Hold` and `Hold & Release` loadout modes.
+fn root_wheel_open() -> bool {
+    let r = ROOT.load(Ordering::Relaxed);
+    r != 0 && is_root(r) && read::<u32>(r + R_FOCUS).is_some_and(|f| f < FOCUS_NONE)
+}
+
+/// True while the loadout wheel is open on screen (either `LB` held in Hold mode, or wheel open
+/// hands-free in `Hold & Release` mode via live `WeaponWheelRoot._focusedIndex` / `HUD_QUICK_SELECT`).
+fn wheel_is_open() -> bool {
+    WHEEL_HELD.load(Ordering::Relaxed) || root_wheel_open() || wheel_screen_active()
+}
+
+/// True only when the live `WeaponWheelRoot` is confirmed valid AND currently on the WEAPONS tab (`_tabIndex == 0`).
+/// Guards against a stale `TAB_ITEMS` right as the wheel re-opens on WEAPONS, without blocking if GC moved `ROOT`.
+fn game_confirmed_weapons() -> bool {
+    let r = ROOT.load(Ordering::Relaxed);
+    r != 0 && is_root(r) && read::<u32>(r + R_TAB_INDEX) == Some(0)
+}
+
 /// Desired 4 bytes at R+0x108..=0x10B: (weapon, veh_vis, vehicle="ITEMS", item="CLOTHES").
 fn desired_tab_flags(tab: u8) -> [u8; 4] {
     match tab {
@@ -569,6 +633,9 @@ fn sync_tab_bar(r: usize) {
 /// Exit the CLOTHES tab back to `new_tab` (WEAPONS or ITEMS), clearing focus and prompt label.
 fn leave_clothes_tab(new_tab: u8, grace_swallow: bool) {
     let was = TAB_STATE.swap(new_tab, Ordering::Relaxed);
+    WHEEL_CLOSED_AT.store(0, Ordering::Relaxed);
+    USED_IN_FOCUS.store(false, Ordering::Relaxed);
+    WHEEL_CANCELLED.store(false, Ordering::Relaxed);
     if grace_swallow {
         CLOTHING_SWALLOW_UNTIL.store((ms() as u64).saturating_add(250), Ordering::Relaxed);
     }
@@ -675,6 +742,8 @@ fn restore_native_root(r: usize) {
 fn set_focused(slot: u8) {
     let was = FOCUSED_SLOT.swap(slot, Ordering::Relaxed);
     if was != slot {
+        USED_IN_FOCUS.store(false, Ordering::Relaxed);
+        WHEEL_CANCELLED.store(false, Ordering::Relaxed);
         if slot == 255 {
             bbc_mods::pause_entries::set_label(TXT_PROMPT_FALLBACK, None);
         } else if (slot as usize) < ITEMS.len() {
@@ -925,9 +994,12 @@ fn on_field(addr: usize) {
             wlog(format!("CLOTHES focus {f}"));
         }
         if f == FOCUS_NONE {
-            // Wheel closed while on CLOTHES tab: trigger the focused clothing slot (0..5) and exit cleanly.
+            // Wheel closed while on CLOTHES tab: trigger the focused clothing slot (0..5) unless the
+            // player already used D-pad Down on it or pressed B to cancel, then exit cleanly.
             let was = FOCUSED_SLOT.load(Ordering::Relaxed) as usize;
-            if was < ITEMS.len() {
+            let already_used = USED_IN_FOCUS.swap(false, Ordering::Relaxed);
+            let cancelled = WHEEL_CANCELLED.swap(false, Ordering::Relaxed);
+            if was < ITEMS.len() && !already_used && !cancelled {
                 SELECT.store(was as u8, Ordering::Relaxed);
                 wlog(format!("picked {} (wheel closed on slot {was})", ITEMS[was].0));
             }
@@ -1034,6 +1106,9 @@ fn redraw() {
     sync_tab_bar(r);
     if full {
         if clothes {
+            WHEEL_CLOSED_AT.store(0, Ordering::Relaxed);
+            USED_IN_FOCUS.store(false, Ordering::Relaxed);
+            WHEEL_CANCELLED.store(false, Ordering::Relaxed);
             snapshot_native_root(r);
             let mask = worn_mask();
             IN_OURS.with(|flag| flag.set(true));
@@ -1071,7 +1146,7 @@ fn redraw() {
         return;
     }
     // Partial redraw: update focused clothing slot's checkmark + prompt after taking off / putting on a piece.
-    if !clothes || !WHEEL_HELD.load(Ordering::Relaxed) {
+    if !clothes || !wheel_is_open() {
         return;
     }
     let f = read::<u32>(r + R_FOCUS).unwrap_or(FOCUS_NONE) as usize;
@@ -1097,10 +1172,14 @@ pub(crate) fn tick() {
         return;
     }
     let now = ms() as u64;
-    // A redraw is only done on the thread that last ran the wheel script's refreshes (cheap check first; `redraw`
-    // then checks the script context itself).
-    let redraw_due = (NEED_REDRAW.load(Ordering::Relaxed) || NEED_FULL_REDRAW.load(Ordering::Relaxed))
-        && WHEEL_TID.load(Ordering::Relaxed) == unsafe { GetCurrentThreadId() };
+    // A redraw is only done on a thread running the wheel script's context (fast TID check first,
+    // falling back to `script_ctx()` only while a redraw is actually pending, so worker-thread
+    // migration while the wheel stays toggled open never drops a redraw).
+    let want_redraw = NEED_REDRAW.load(Ordering::Relaxed) || NEED_FULL_REDRAW.load(Ordering::Relaxed);
+    let redraw_due = want_redraw && {
+        let ctx = WHEEL_CTX.load(Ordering::Relaxed);
+        ctx != 0 && (WHEEL_TID.load(Ordering::Relaxed) == unsafe { GetCurrentThreadId() } || script_ctx() == ctx)
+    };
     let work_due = now.saturating_sub(LAST_TICK.load(Ordering::Relaxed)) >= 30;
     if !redraw_due && !work_due {
         return;
@@ -1130,11 +1209,18 @@ pub(crate) fn tick() {
 fn work(now: u64) {
     let Some(player) = player_ped() else { return };
 
-    // Safety fallback: if the wheel button was released >400 ms ago and R_FOCUS=FOCUS_NONE was missed, exit CLOTHES tab.
-    if on_clothes_tab() && !WHEEL_HELD.load(Ordering::Relaxed) {
-        let rel = WHEEL_RELEASED_AT.load(Ordering::Relaxed);
-        if rel != 0 && now.saturating_sub(rel) > 400 {
-            leave_clothes_tab(TAB_ITEMS, false);
+    // Safety fallback: if the wheel UI actually closed >250 ms ago and R_FOCUS=FOCUS_NONE was missed,
+    // exit CLOTHES tab. Checks live wheel open state so `Hold & Release` mode never times out while open.
+    if on_clothes_tab() {
+        if wheel_is_open() {
+            WHEEL_CLOSED_AT.store(0, Ordering::Relaxed);
+        } else {
+            let closed_at = WHEEL_CLOSED_AT.load(Ordering::Relaxed);
+            if closed_at == 0 {
+                WHEEL_CLOSED_AT.store(now, Ordering::Relaxed);
+            } else if now.saturating_sub(closed_at) > 250 {
+                leave_clothes_tab(TAB_ITEMS, false);
+            }
         }
     }
 
@@ -1150,6 +1236,7 @@ fn work(now: u64) {
         let slot = if live_f < ITEMS.len() { live_f } else { FOCUSED_SLOT.load(Ordering::Relaxed) as usize };
         if slot < ITEMS.len() {
             set_focused(slot as u8);
+            USED_IN_FOCUS.store(true, Ordering::Relaxed);
             use_item(player, slot);
             NEED_REDRAW.store(true, Ordering::Relaxed);
         }
@@ -1403,33 +1490,74 @@ unsafe extern "win64" fn hook_pad_set_button(pad: usize, btn: u32, mut pressed: 
             if down {
                 WHEEL_PAD.store(pad, Ordering::Relaxed);
                 WHEEL_HELD.store(true, Ordering::Relaxed);
-                WHEEL_RELEASED_AT.store(0, Ordering::Relaxed);
             } else if WHEEL_PAD.load(Ordering::Relaxed) == pad {
-                if WHEEL_HELD.swap(false, Ordering::Relaxed) {
-                    WHEEL_RELEASED_AT.store(ms() as u64, Ordering::Relaxed);
-                }
+                WHEEL_HELD.store(false, Ordering::Relaxed);
             }
-        } else if WHEEL_PAD.load(Ordering::Relaxed) == pad {
-            if btn == PAD_BTN_RB {
-                let was = WAS_RB.swap(down, Ordering::Relaxed);
-                if WHEEL_HELD.load(Ordering::Relaxed) && down && !was && TAB_STATE.load(Ordering::Relaxed) == TAB_ITEMS {
-                    TAB_STATE.store(TAB_CLOTHES, Ordering::Relaxed);
-                    SWALLOW_RB.store(true, Ordering::Relaxed);
-                    NEED_FULL_REDRAW.store(true, Ordering::Relaxed);
-                }
-                if SWALLOW_RB.load(Ordering::Relaxed) {
-                    if !down {
-                        SWALLOW_RB.store(false, Ordering::Relaxed);
-                    }
-                    pressed = 0;
-                }
-            } else if btn == PAD_BTN_DPAD_DOWN {
-                let was = WAS_DOWN.swap(down, Ordering::Relaxed);
-                if WHEEL_HELD.load(Ordering::Relaxed) && on_clothes_tab() {
+        } else {
+            // Adopt the active pad if LB wasn't seen on it (e.g. switched between controller and KB+M
+            // while the wheel stayed open in Hold & Release mode).
+            let mut active_pad = WHEEL_PAD.load(Ordering::Relaxed);
+            if active_pad != pad
+                && down
+                && matches!(btn, PAD_BTN_RB | PAD_BTN_A | PAD_BTN_DPAD_DOWN | PAD_BTN_B)
+                && wheel_is_open()
+            {
+                WHEEL_PAD.store(pad, Ordering::Relaxed);
+                active_pad = pad;
+            }
+            if active_pad == pad {
+                if btn == PAD_BTN_RB {
+                    let was = WAS_RB.swap(down, Ordering::Relaxed);
                     if down && !was {
-                        INPUT.store(1, Ordering::Relaxed);
+                        let tab = TAB_STATE.load(Ordering::Relaxed);
+                        let open = wheel_is_open();
+                        if tab == TAB_ITEMS && open && !game_confirmed_weapons() {
+                            TAB_STATE.store(TAB_CLOTHES, Ordering::Relaxed);
+                            SWALLOW_RB.store(true, Ordering::Relaxed);
+                            NEED_FULL_REDRAW.store(true, Ordering::Relaxed);
+                        } else if tab == TAB_CLOTHES && open {
+                            // Leave CLOTHES without swallow grace so the game's HUD_QUICK_SELECT
+                            // tab-switch event for RB passes through and cycles back to WEAPONS.
+                            leave_clothes_tab(TAB_ITEMS, false);
+                        }
                     }
-                    pressed = 0;
+                    if SWALLOW_RB.load(Ordering::Relaxed) {
+                        if !down {
+                            SWALLOW_RB.store(false, Ordering::Relaxed);
+                        }
+                        pressed = 0;
+                    }
+                } else if btn == PAD_BTN_A {
+                    // GTA 6's `usePrompt` ("Take Off" / "Put On") is `uiInputMessageWheelQuickDown`
+                    // = `INPUT_HUD_QUICK_SELECT_QUICK_USE_RDOWN` (A / Cross / Enter).
+                    let was = WAS_A.swap(down, Ordering::Relaxed);
+                    if down && !was && on_clothes_tab() && wheel_is_open() {
+                        INPUT.store(1, Ordering::Relaxed);
+                        SWALLOW_A.store(true, Ordering::Relaxed);
+                    }
+                    if SWALLOW_A.load(Ordering::Relaxed) {
+                        if !down {
+                            SWALLOW_A.store(false, Ordering::Relaxed);
+                        }
+                        pressed = 0;
+                    }
+                } else if btn == PAD_BTN_DPAD_DOWN {
+                    let was = WAS_DOWN.swap(down, Ordering::Relaxed);
+                    if down && !was && on_clothes_tab() && wheel_is_open() {
+                        INPUT.store(1, Ordering::Relaxed);
+                        SWALLOW_DOWN.store(true, Ordering::Relaxed);
+                    }
+                    if SWALLOW_DOWN.load(Ordering::Relaxed) {
+                        if !down {
+                            SWALLOW_DOWN.store(false, Ordering::Relaxed);
+                        }
+                        pressed = 0;
+                    }
+                } else if btn == PAD_BTN_B {
+                    let was = WAS_B.swap(down, Ordering::Relaxed);
+                    if down && !was && on_clothes_tab() && wheel_is_open() {
+                        WHEEL_CANCELLED.store(true, Ordering::Relaxed);
+                    }
                 }
             }
         }
@@ -1449,6 +1577,8 @@ fn set_on(on: bool) {
     if !on {
         leave_clothes_tab(TAB_WEAPONS, false);
         SWALLOW_RB.store(false, Ordering::Relaxed);
+        SWALLOW_A.store(false, Ordering::Relaxed);
+        SWALLOW_DOWN.store(false, Ordering::Relaxed);
     }
 }
 

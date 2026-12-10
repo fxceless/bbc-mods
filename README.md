@@ -114,9 +114,9 @@ url = https://streams.ilovemusic.de/iloveradio17.mp3
 ## Undress, Character Swap & Mandy/Vicki Wardrobe
 
 ### Loadout Wheel — `CLOTHES` Tab
-1. Hold **LB** (keyboard: **Tab**) to open the loadout wheel.
-2. Press **RB** (keyboard: **Q**) to cycle **WEAPONS → ITEMS → CLOTHES**.
-3. Highlight **Top**, **Bra / Pasties**, **Bottoms**, **Underwear**, **Shoes**, or **Accessories** and press **D-pad Down** (keyboard: **Down Arrow**) — or release **LB** on a slot — to take that piece off or put it back on.
+1. Open the loadout wheel with **LB** (keyboard: **Tab**) — works in both **Hold** and **Hold & Release** (`Settings → Gameplay → Accessibility → Loadout`) modes.
+2. Press **RB** (keyboard: **Q**) to cycle **WEAPONS → ITEMS → CLOTHES → WEAPONS**.
+3. Highlight **Top**, **Bra / Pasties**, **Bottoms**, **Underwear**, **Shoes**, or **Accessories** and press **A / Cross / Enter** (or **D-pad Down / Down Arrow**) to take that piece off or put it back on live while the wheel stays open — or hover a slot and close the wheel directly.
 4. Works on **Lucia**, **Jason**, **Mandy**, and **Vicki**, keeping each character's own body shape, skin tone, and nipples/areolas intact.
 
 ### Character Swap (`Lucia plays as`)
