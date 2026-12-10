@@ -260,6 +260,57 @@ function renderMods() {
     });
     d.append(actions);
   }
+  if (m.id === "undress-wardrobe") {
+    const mp = S.mandy_patch || { state: "not_set", game_dir: null, ttpf_path: null, backup: false, detail: "" };
+    d.append(el("div", "section-title", "Mandy Skin & Areola Texture Patch"));
+    const card = el("div", "patch-card " + (mp.state === "patched" ? "ok" : mp.state === "stock" ? "warn" : mp.state === "unknown" ? "bad" : ""));
+    const statusText = mp.state === "patched"
+      ? "Patched — Mandy's chest skin has tone-matched rosy-tan areolas."
+      : mp.state === "stock"
+        ? "Not patched — stock GTA 6 has no painted areolas on Mandy. Click Apply below (backs up original automatically)."
+        : mp.detail || "Pick your GTA 6 game folder to patch Mandy's chest texture.";
+    card.append(el("div", "patch-status", statusText));
+    if (mp.game_dir) {
+      card.append(el("div", "patch-path", mp.game_dir));
+    }
+    d.append(card);
+
+    const actions = el("div", "actions-row");
+    if (mp.state !== "patched") {
+      const applyBtn = el("button", "btn primary", busy ? "Patching…" : "Apply Mandy Areola Patch");
+      applyBtn.disabled = busy || S.running || mp.state === "unknown";
+      applyBtn.onclick = applyMandyPatch;
+      actions.append(applyBtn);
+      zones[1].push({
+        el: applyBtn,
+        help: "Backs up data\\ttdb\\peds\\ttdb_peds_1_3.ttpf (.bbc-orig) and patches ONLY Mandy's chest diffuse (#988) with rosy-tan areolas.",
+        act: applyMandyPatch,
+        disabled: applyBtn.disabled,
+      });
+    } else if (mp.backup) {
+      const restBtn = el("button", "btn", busy ? "Restoring…" : "Restore Original Texture");
+      restBtn.disabled = busy || S.running;
+      restBtn.onclick = restoreMandyPatch;
+      actions.append(restBtn);
+      zones[1].push({
+        el: restBtn,
+        help: "Restores the untouched stock ttdb_peds_1_3.ttpf from ttdb_peds_1_3.ttpf.bbc-orig.",
+        act: restoreMandyPatch,
+        disabled: restBtn.disabled,
+      });
+    }
+    const dirBtn = el("button", "btn", mp.game_dir ? "Change GTA 6 Folder" : "Pick GTA 6 Folder");
+    dirBtn.disabled = busy || S.running;
+    dirBtn.onclick = pickGameDir;
+    actions.append(dirBtn);
+    zones[1].push({
+      el: dirBtn,
+      help: "Pick your GTA 6 game folder (the folder containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf).",
+      act: pickGameDir,
+      disabled: dirBtn.disabled,
+    });
+    d.append(actions);
+  }
 }
 
 function renderInstall() {
@@ -583,6 +634,61 @@ async function pickFolder() {
   if (S.root) toast("Launcher folder set.", true);
 }
 
+async function pickGameDir() {
+  if (busy || (S && S.running)) return;
+  try { S = await call("pick_game_dir"); } catch { return; }
+  render();
+  if (S.mandy_patch && S.mandy_patch.game_dir) toast("GTA 6 game folder set.", true);
+}
+
+async function applyMandyPatch() {
+  if (busy || !S) return;
+  if (S.running) { toast("Close GTA 6 first before patching the texture file."); return; }
+  const ok = await confirmBox(
+    "Apply Mandy Skin/Areola Patch?",
+    "Backs up data\\ttdb\\peds\\ttdb_peds_1_3.ttpf to ttdb_peds_1_3.ttpf.bbc-orig and patches ONLY Mandy's chest diffuse (#988) with tone-matched rosy-tan areolas (takes ~2 seconds). Lucia, Vicki, and all other textures stay untouched.",
+    "Apply Patch"
+  );
+  if (!ok) return;
+  setBusy(true);
+  progress(true, "Preparing Mandy areola patch", 0, 0);
+  try {
+    S = await call("apply_mandy_patch");
+    if (S.mandy_patch && S.mandy_patch.state === "patched") {
+      banner("Mandy Areola Patch Applied", "Original backed up as ttdb_peds_1_3.ttpf.bbc-orig.");
+    } else {
+      toast("Patch cancelled — no GTA 6 folder selected.", true);
+    }
+  } catch {
+    banner("Mandy Patch Failed", "See the message on the right.", true);
+  } finally {
+    progress(false);
+    setBusy(false);
+  }
+}
+
+async function restoreMandyPatch() {
+  if (busy || !S) return;
+  if (S.running) { toast("Close GTA 6 first before restoring the texture file."); return; }
+  const ok = await confirmBox(
+    "Restore Original Texture?",
+    "Restores the untouched stock ttdb_peds_1_3.ttpf from ttdb_peds_1_3.ttpf.bbc-orig.",
+    "Restore"
+  );
+  if (!ok) return;
+  setBusy(true);
+  progress(true, "Restoring original texture", 0, 0);
+  try {
+    S = await call("restore_mandy_patch");
+    banner("Original Texture Restored", "Mandy's texture is back to stock.");
+  } catch {
+    banner("Restore Failed", "See the message on the right.", true);
+  } finally {
+    progress(false);
+    setBusy(false);
+  }
+}
+
 async function updateLarp() {
   if (busy || !S || !S.larp_update) return;
   if (!S.larp_update.available && !S.legacy_compiled_exe) return;
@@ -773,6 +879,9 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
         || s.install_mode !== S.install_mode
         || s.legacy_compiled_exe !== S.legacy_compiled_exe
         || (s.larp_update && s.larp_update.latest) !== (S.larp_update && S.larp_update.latest)
+        || (s.mandy_patch && s.mandy_patch.state) !== (S.mandy_patch && S.mandy_patch.state)
+        || (s.mandy_patch && s.mandy_patch.backup) !== (S.mandy_patch && S.mandy_patch.backup)
+        || (s.mandy_patch && s.mandy_patch.game_dir) !== (S.mandy_patch && S.mandy_patch.game_dir)
         || JSON.stringify(s.switches) !== JSON.stringify(S.switches);
       S = s;
       if (changed) render(); else renderPlay();

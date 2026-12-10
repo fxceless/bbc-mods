@@ -55,6 +55,12 @@ jobs:
           cargo test --lib --manifest-path mods/custom-radio/Cargo.toml
           cargo build --release --manifest-path mods/custom-radio/Cargo.toml
 
+      - name: Test & build Mandy Skin/Areola Texture Patcher (Mandy-Areola-Patcher.exe)
+        shell: pwsh
+        run: |
+          cargo test --manifest-path tools/mandy-areola-patcher/Cargo.toml
+          cargo build --release --manifest-path tools/mandy-areola-patcher/Cargo.toml
+
       - name: Test & build BBC Mod Manager
         shell: pwsh
         run: |
@@ -66,6 +72,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "manager/target/release/bbc-mod-manager.exe" "dist/BBC-Mod-Manager.exe"
+          Copy-Item "tools/mandy-areola-patcher/target/release/Mandy-Areola-Patcher.exe" "dist/Mandy-Areola-Patcher.exe"
           python tools/make-release.py `
             --universal `
             --loader "loader/target/release/xinput1_4.dll" `
@@ -103,7 +110,7 @@ jobs:
           $tag = "${{ steps.ver.outputs.tag }}"
           $ver = "${{ steps.ver.outputs.version }}"
           $zip = "dist/bbc-mods-universal-$ver.zip"
-          $assets = @("dist/catalog.json", $zip, "dist/BBC-Mod-Manager.exe")
+          $assets = @("dist/catalog.json", $zip, "dist/BBC-Mod-Manager.exe", "dist/Mandy-Areola-Patcher.exe")
           if (Test-Path "dist/PATCH-NOTES.txt") { $assets += "dist/PATCH-NOTES.txt" }
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {

@@ -226,6 +226,20 @@ main { position: relative; padding: 14px 26px 0; min-height: 0; }
 .kv b { display: block; font-size: 13px; letter-spacing: 2.5px; color: var(--dim); text-transform: uppercase; font-weight: 700; margin-bottom: 3px; }
 .kv code { font-family: Consolas, monospace; font-size: 15px; color: var(--gold); word-break: break-all; }
 .actions-row { display: flex; gap: 10px; padding: 12px 26px; flex-wrap: wrap; }
+.patch-card {
+  margin: 4px 26px 2px; padding: 12px 16px; background: var(--panel-2);
+  border-left: 5px solid var(--dim); font-size: 17px; font-weight: 500;
+}
+.patch-card.ok { border-left-color: var(--green); }
+.patch-card.warn { border-left-color: var(--gold); }
+.patch-card.bad { border-left-color: var(--red); }
+.patch-card .patch-status { line-height: 1.3; }
+.patch-card.ok .patch-status { color: var(--green); font-weight: 700; }
+.patch-card.warn .patch-status { color: var(--gold); font-weight: 700; }
+.patch-card.bad .patch-status { color: var(--red); font-weight: 700; }
+.patch-card .patch-path {
+  margin-top: 5px; font-family: Consolas, monospace; font-size: 14px; color: var(--dim); word-break: break-all;
+}
 
 /* ---------------------------------------------------------------- help + footer */
 .helpbar {

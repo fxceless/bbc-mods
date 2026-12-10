@@ -180,13 +180,15 @@ fn default_true() -> bool {
 struct Config {
     root: Option<PathBuf>,
     start: Option<PathBuf>,
+    #[serde(default)]
+    game_dir: Option<PathBuf>,
     #[serde(default = "default_true")]
     auto_update_mods: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { root: None, start: None, auto_update_mods: true }
+        Self { root: None, start: None, game_dir: None, auto_update_mods: true }
     }
 }
 
@@ -216,6 +218,8 @@ struct App {
     hashes: Mutex<HashMap<PathBuf, (u64, SystemTime, String)>>,
     /// File path -> (size, modified, has_compiled_in_mods): detects legacy/custom compiled-in `larp.exe`.
     compiled_mods: Mutex<HashMap<PathBuf, (u64, SystemTime, bool)>>,
+    /// Cached Mandy areola texture inspection keyed by `(ttpf_path, size, modified, backup_exists)`.
+    mandy_patch: Mutex<Option<(PathBuf, u64, SystemTime, bool, MandyPatchInfo)>>,
     busy: Mutex<bool>,
 }
 
@@ -680,6 +684,16 @@ fn write_switch(path: &Path, group: &str, key: &str, on: bool) -> Result<(), Str
 // ---------------------------------------------------------------------------------------------
 // State for the window
 
+#[derive(Serialize, Clone, Debug)]
+struct MandyPatchInfo {
+    /// `"not_set"`, `"not_found"`, `"stock"`, `"patched"`, or `"unknown"`.
+    state: &'static str,
+    game_dir: Option<String>,
+    ttpf_path: Option<String>,
+    backup: bool,
+    detail: String,
+}
+
 #[derive(Serialize)]
 struct Status {
     root: Option<String>,
@@ -706,6 +720,7 @@ struct Status {
     /// True when `bin\larp.exe` itself has older compiled-in `bbc-mods` hooks (which causes the
     /// universal DLL loader `xinput1_4.dll` to back off so hooks don't collide).
     legacy_compiled_exe: bool,
+    mandy_patch: MandyPatchInfo,
 }
 
 /// Streaming scan for the compiled-in `bbc-mods` marker (`BBC_PAUSE_ENTRIES`) inside an `.exe`.
@@ -839,11 +854,90 @@ fn larp_update_for(layout: &Layout, rel: &LarpRelease) -> Option<LarpUpdateInfo>
     })
 }
 
+fn read_game_dir_txt(layout: &Layout) -> Option<PathBuf> {
+    for cand in [layout.home.join("game-dir.txt"), layout.dir.join("game-dir.txt")] {
+        if let Ok(text) = fs::read_to_string(&cand) {
+            if let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')) {
+                let p = PathBuf::from(line.trim_matches('"'));
+                if mandy_areola_patcher::resolve_ttpf(&p).is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn resolve_game_dir(config: &Config, layout: Option<&Layout>) -> Option<PathBuf> {
+    if let Some(p) = config.game_dir.as_ref()
+        && mandy_areola_patcher::resolve_ttpf(p).is_file()
+    {
+        return Some(p.clone());
+    }
+    if let Some(l) = layout
+        && let Some(p) = read_game_dir_txt(l)
+    {
+        return Some(p);
+    }
+    config.game_dir.clone()
+}
+
+fn inspect_mandy_patch(app: &App, config: &Config, layout: Option<&Layout>) -> MandyPatchInfo {
+    let Some(game_dir) = resolve_game_dir(config, layout) else {
+        return MandyPatchInfo {
+            state: "not_set",
+            game_dir: None,
+            ttpf_path: None,
+            backup: false,
+            detail: "Pick your GTA 6 game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf) to apply Mandy's areola texture patch.".into(),
+        };
+    };
+    let ttpf = mandy_areola_patcher::resolve_ttpf(&game_dir);
+    let backup = mandy_areola_patcher::backup_path_for(&ttpf).is_file();
+    if let Ok(meta) = fs::metadata(&ttpf)
+        && let Ok(modified) = meta.modified()
+    {
+        let len = meta.len();
+        if let Some((cp, clen, cmod, cbak, info)) = app.mandy_patch.lock().unwrap().as_ref()
+            && *cp == ttpf
+            && *clen == len
+            && *cmod == modified
+            && *cbak == backup
+        {
+            return info.clone();
+        }
+        let ins = mandy_areola_patcher::inspect(&game_dir);
+        let state = match ins.state {
+            mandy_areola_patcher::PatchState::NotFound => "not_found",
+            mandy_areola_patcher::PatchState::Stock => "stock",
+            mandy_areola_patcher::PatchState::Patched => "patched",
+            mandy_areola_patcher::PatchState::Unknown => "unknown",
+        };
+        let info = MandyPatchInfo {
+            state,
+            game_dir: Some(game_dir.display().to_string()),
+            ttpf_path: Some(ins.ttpf_path.display().to_string()),
+            backup: ins.backup_exists,
+            detail: ins.detail,
+        };
+        *app.mandy_patch.lock().unwrap() = Some((ttpf, len, modified, backup, info.clone()));
+        return info;
+    }
+    MandyPatchInfo {
+        state: "not_found",
+        game_dir: Some(game_dir.display().to_string()),
+        ttpf_path: Some(ttpf.display().to_string()),
+        backup,
+        detail: "data\\ttdb\\peds\\ttdb_peds_1_3.ttpf was not found in that folder.".into(),
+    }
+}
+
 fn status(app: &App) -> Status {
     let config = app.config.lock().unwrap().clone();
     let (catalog, source) = app.catalog.lock().unwrap().clone();
     let larp_rel = app.larp_release.lock().unwrap().clone();
     let layout = config.root.as_deref().and_then(find_layout);
+    let mandy_patch = inspect_mandy_patch(app, &config, layout.as_ref());
     let root = layout.as_ref().map(|l| l.home.clone());
     let exe = layout.as_ref().map(|l| l.exe.clone());
     let legacy_compiled_exe = layout.as_ref().is_some_and(|l| {
@@ -893,6 +987,7 @@ fn status(app: &App) -> Status {
         manager_version: env!("CARGO_PKG_VERSION"),
         manager_update_available,
         legacy_compiled_exe,
+        mandy_patch,
         catalog,
         catalog_source: source,
     }
@@ -2258,6 +2353,98 @@ fn ensure_radio_editor_files(home: &Path) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
+async fn pick_game_dir(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<Status, String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(status(&app));
+    }
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_parent(&window)
+            .set_title("Pick your GTA 6 game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
+            .pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(p) = picked else { return Ok(status(&app)) };
+    if mandy_areola_patcher::inspect(&p).state == mandy_areola_patcher::PatchState::NotFound {
+        return Err("That folder does not contain data\\ttdb\\peds\\ttdb_peds_1_3.ttpf. Pick your main GTA 6 game folder.".into());
+    }
+    {
+        let mut c = app.config.lock().unwrap();
+        c.game_dir = Some(p);
+        save_config(&c)?;
+    }
+    *app.mandy_patch.lock().unwrap() = None;
+    Ok(status(&app))
+}
+
+#[tauri::command]
+async fn apply_mandy_patch(
+    window: tauri::WebviewWindow,
+    handle: AppHandle,
+    app: State<'_, App>,
+) -> Result<Status, String> {
+    let _busy = begin(&app)?;
+    if status(&app).running {
+        return Err("Close GTA 6 before patching the texture file.".into());
+    }
+    let config = app.config.lock().unwrap().clone();
+    let layout = config.root.as_deref().and_then(find_layout);
+    let game_dir = match resolve_game_dir(&config, layout.as_ref()) {
+        Some(p) if mandy_areola_patcher::resolve_ttpf(&p).is_file() => p,
+        _ => {
+            let picked = tauri::async_runtime::spawn_blocking(move || {
+                rfd::FileDialog::new()
+                    .set_parent(&window)
+                    .set_title("Pick your GTA 6 game folder (containing data\\ttdb\\peds\\ttdb_peds_1_3.ttpf)")
+                    .pick_folder()
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            let Some(p) = picked else { return Ok(status(&app)) };
+            if mandy_areola_patcher::inspect(&p).state == mandy_areola_patcher::PatchState::NotFound {
+                return Err("That folder does not contain data\\ttdb\\peds\\ttdb_peds_1_3.ttpf. Pick your main GTA 6 game folder.".into());
+            }
+            {
+                let mut c = app.config.lock().unwrap();
+                c.game_dir = Some(p.clone());
+                save_config(&c)?;
+            }
+            p
+        }
+    };
+    let h2 = handle.clone();
+    let gd = game_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        mandy_areola_patcher::apply_patch_in_place(&gd, |msg| emit(&h2, msg, 0, 0))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    *app.mandy_patch.lock().unwrap() = None;
+    Ok(status(&app))
+}
+
+#[tauri::command]
+async fn restore_mandy_patch(handle: AppHandle, app: State<'_, App>) -> Result<Status, String> {
+    let _busy = begin(&app)?;
+    if status(&app).running {
+        return Err("Close GTA 6 before restoring the texture file.".into());
+    }
+    let config = app.config.lock().unwrap().clone();
+    let layout = config.root.as_deref().and_then(find_layout);
+    let game_dir = resolve_game_dir(&config, layout.as_ref())
+        .ok_or("No GTA 6 game folder is configured yet.")?;
+    let h2 = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        mandy_areola_patcher::restore_original(&game_dir, |msg| emit(&h2, msg, 0, 0))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    *app.mandy_patch.lock().unwrap() = None;
+    Ok(status(&app))
+}
+
+#[tauri::command]
 async fn open_radio_editor(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<(), String> {
     if !window.is_focused().unwrap_or(false) {
         return Ok(());
@@ -2337,6 +2524,7 @@ fn main() {
         larp_release: Mutex::new(None),
         hashes: Mutex::new(HashMap::new()),
         compiled_mods: Mutex::new(HashMap::new()),
+        mandy_patch: Mutex::new(None),
         busy: Mutex::new(false),
     };
     tauri::Builder::default()
@@ -2363,6 +2551,9 @@ fn main() {
             open_folder,
             open_radio_editor,
             open_radio_folder,
+            pick_game_dir,
+            apply_mandy_patch,
+            restore_mandy_patch,
             open_releases,
             open_larp_releases
         ])
@@ -2791,5 +2982,29 @@ mod tests {
         assert!(scripts.contains(&"series-x.cmd".to_string()));
         assert!(!scripts.iter().any(|s| s.eq_ignore_ascii_case("update-from-old-folder.cmd")));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mandy_game_dir_resolves_from_game_dir_txt_and_config() {
+        let base = std::env::temp_dir().join(format!("bbc-mm-mandy-gd-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let larp_dir = base.join("Larp");
+        let game_dir = base.join("GTA 6");
+        fs::create_dir_all(larp_dir.join("bin")).unwrap();
+        fs::write(larp_dir.join("bin").join("larp.exe"), b"STOCK").unwrap();
+        fs::create_dir_all(game_dir.join("data").join("ttdb").join("peds")).unwrap();
+        fs::write(game_dir.join("data").join("ttdb").join("peds").join("ttdb_peds_1_3.ttpf"), b"DUMMY").unwrap();
+        fs::write(larp_dir.join("game-dir.txt"), format!("# comment\r\n\"{}\"\r\n", game_dir.display())).unwrap();
+
+        let layout = find_layout(&larp_dir).unwrap();
+        assert_eq!(read_game_dir_txt(&layout), Some(game_dir.clone()));
+
+        let cfg_empty = Config::default();
+        assert_eq!(resolve_game_dir(&cfg_empty, Some(&layout)), Some(game_dir.clone()));
+
+        let cfg_bad = Config { game_dir: Some(base.join("Missing")), ..Config::default() };
+        assert_eq!(resolve_game_dir(&cfg_bad, Some(&layout)), Some(game_dir.clone()));
+
+        fs::remove_dir_all(&base).unwrap();
     }
 }

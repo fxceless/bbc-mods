@@ -129,6 +129,11 @@ url = https://streams.ilovemusic.de/iloveradio17.mp3
 - Mix and match freely with every native wardrobe tab (**Tops**, **Bottoms**, **Footwear**, **Accessories**) — your equipped pieces persist when switching tabs and exiting/re-opening the wardrobe.
 - Can be toggled on or off anytime via **BBC Mod Manager** or **Pause Menu → Mod Settings → Undress → Mandy & Vicki Wardrobe Tab**.
 
+### Mandy Skin & Areola Texture Patch
+- Stock GTA 6 ships Mandy's chest diffuse texture (`#988` in `data\ttdb\peds\ttdb_peds_1_3.ttpf`) without painted areolas.
+- **1-click in BBC Mod Manager**: Open **Mods → Undress, Character Swap & Wardrobe → Mandy Skin & Areola Texture Patch** and click **Apply Mandy Areola Patch** (automatically backs up `ttdb_peds_1_3.ttpf.bbc-orig`, patches only Mandy's chest diffuse procedurally in ~1s with zero game assets redistributed, and offers 1-click **Restore Original Texture**).
+- **Standalone**: Download **`Mandy-Areola-Patcher.exe`** from **[Releases](../../releases)** and double-click it (or run `--status` / `--patch` / `--restore <GTA 6 folder>`).
+
 ---
 
 ## Building from Source
@@ -145,7 +150,10 @@ cargo build --release --manifest-path payload/Cargo.toml
 # 3. Custom Radio & Free Spotify plugin -> mods/custom-radio/target/release/custom_radio.dll
 cargo build --release --manifest-path mods/custom-radio/Cargo.toml
 
-# 4. BBC Mod Manager -> manager/target/release/bbc-mod-manager.exe
+# 4. Standalone Mandy Skin/Areola Texture Patcher -> tools/mandy-areola-patcher/target/release/Mandy-Areola-Patcher.exe
+cargo build --release --manifest-path tools/mandy-areola-patcher/Cargo.toml
+
+# 5. BBC Mod Manager -> manager/target/release/bbc-mod-manager.exe
 cargo build --release --manifest-path manager/Cargo.toml
 ```
 
