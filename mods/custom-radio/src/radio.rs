@@ -1182,6 +1182,10 @@ fn input_thread() {
     let mut prev_r3 = false;
     let mut prev_dpad_down = false;
     let mut prev_dpad_up = false;
+    let mut prev_rb_right = false;
+    let mut prev_rb_left = false;
+    let mut prev_rb_down = false;
+    let mut prev_rb_vol = false;
 
     loop {
         std::thread::sleep(Duration::from_millis(25));
@@ -1199,6 +1203,10 @@ fn input_thread() {
             prev_r3 = false;
             prev_dpad_down = false;
             prev_dpad_up = false;
+            prev_rb_right = false;
+            prev_rb_left = false;
+            prev_rb_down = false;
+            prev_rb_vol = false;
             continue;
         }
 
@@ -1229,7 +1237,10 @@ fn input_thread() {
         prev_kb = kb;
 
         // Controller controls while Radio Wheel is open OR while holding D-Pad Left (Radio Wheel button):
-        //   RT          -> Next Track  (NOTE: LB/RB are GTA 6's native station-cycle buttons, never hijacked!)
+        //   RT          -> Next Track  (NOTE: LB/RB alone are GTA 6's native station-cycle buttons, never hijacked!)
+        // Controller chords usable any time a custom station is tuned, hold RB (as in Vice City Spotify):
+        //   RB + D-Pad Right -> Next Track      RB + D-Pad Left -> Previous Track
+        //   RB + D-Pad Down  -> Play / Pause    RB + R3         -> Cycle Volume
         //   LT          -> Previous Track
         //   R3 (Click)  -> Cycle Volume (20% / 40% / 70% / 100%)
         //   X (Square)  -> Play / Pause
@@ -1253,14 +1264,32 @@ fn input_thread() {
                     push_cmd(Cmd::RefreshWheelLabels);
                 }
 
-                if wheel::is_audio_menu_open() || dpad_left_held {
+                let rb_held = (btns & 0x0200) != 0;
+                let x_now = (btns & 0x4000) != 0;
+                let r3_now = (btns & 0x0080) != 0;
+                let dd_now = (btns & 0x0002) != 0;
+                let du_now = (btns & 0x0001) != 0;
+                let dr_now = (btns & 0x0008) != 0;
+
+                // RB chords (Vice City Spotify style) work any time a custom station is tuned, so the
+                // Radio Wheel does not have to be open. They are read first; while RB is held the
+                // wheel branch stays quiet so one press never fires twice.
+                let rb_combos_on = rb_held && SELECTED_STATION.load(Ordering::Acquire) != 0;
+                if rb_combos_on {
+                    if dr_now && !prev_rb_right { push_cmd(Cmd::NextTrack); }
+                    if dpad_left_held && !prev_rb_left { push_cmd(Cmd::PrevTrack); }
+                    if dd_now && !prev_rb_down { push_cmd(Cmd::TogglePlayPause); }
+                    if r3_now && !prev_rb_vol { push_cmd(Cmd::VolumeStep); }
+                }
+                prev_rb_right = dr_now;
+                prev_rb_left = dpad_left_held;
+                prev_rb_down = dd_now;
+                prev_rb_vol = r3_now;
+
+                if !rb_combos_on && (wheel::is_audio_menu_open() || dpad_left_held) {
                     // Trigger hysteresis (> 75 press, < 35 release) so quick RT/LT taps fire crisply!
                     let rt_now = if rt_held { rt_val >= 35 } else { rt_val > 75 };
                     let lt_now = if lt_held { lt_val >= 35 } else { lt_val > 75 };
-                    let x_now = (btns & 0x4000) != 0;
-                    let r3_now = (btns & 0x0080) != 0;
-                    let dd_now = (btns & 0x0002) != 0;
-                    let du_now = (btns & 0x0001) != 0;
 
                     if SELECTED_STATION.load(Ordering::Acquire) != 0 {
                         if rt_now && !rt_held { push_cmd(Cmd::NextTrack); }

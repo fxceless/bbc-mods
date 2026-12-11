@@ -102,6 +102,12 @@ url = https://streams.ilovemusic.de/iloveradio17.mp3
   - **LT / RT** — Previous / Next Track
   - **R3** (Click Right Stick) — Cycle Volume (`20% / 40% / 70% / 100%`)
   - **X** — Play / Pause
+- **Controller chords** (work anytime a custom station is tuned, no need to open the Radio Wheel — hold **RB**):
+  - **RB + D-Pad Right** — Next Track
+  - **RB + D-Pad Left** — Previous Track
+  - **RB + D-Pad Down** — Play / Pause
+  - **RB + R3** (Click Right Stick) — Cycle Volume (`20% / 40% / 70% / 100%`)
+  - **RB** on its own still cycles GTA 6's own stations.
 - **Keyboard** (works anytime):
   - **PgUp / PgDn** (or Media Next / Prev) — Next / Previous Track
   - **Home / End** — Volume Up / Down
