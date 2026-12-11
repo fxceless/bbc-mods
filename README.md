@@ -102,12 +102,19 @@ url = https://streams.ilovemusic.de/iloveradio17.mp3
   - **LT / RT** — Previous / Next Track
   - **R3** (Click Right Stick) — Cycle Volume (`20% / 40% / 70% / 100%`)
   - **X** — Play / Pause
+- **Controller chords** (work anytime a custom station is tuned, no need to open the Radio Wheel — hold **RB**):
+  - **RB + D-Pad Right** — Next Track
+  - **RB + D-Pad Left** — Previous Track
+  - **RB + D-Pad Down** — Play / Pause
+  - **RB + R3** (Click Right Stick) — Cycle Volume (`20% / 40% / 70% / 100%`)
+  - **RB** on its own still cycles GTA 6's own stations.
 - **Keyboard** (works anytime):
   - **PgUp / PgDn** (or Media Next / Prev) — Next / Previous Track
   - **Home / End** — Volume Up / Down
   - **F6** (or Media Play/Pause) — Play / Pause
   - **[ / ]** — Cycle Custom Stations
 - **Pause Menu → Mod Settings → Custom Radio**: Switch stations, adjust volume, toggle Headphones (Play on Foot), or click **Reload Stations** without restarting the game.
+- **Album art**: while the **Spotify** station is selected, its icon on the Radio Wheel shows the cover of the song that is playing. Every other station keeps its own icon. A new cover arrives a moment after the next song starts, and the drawn Spotify logo stays whenever Spotify offers only its plain white mark instead of a cover.
 
 ---
 

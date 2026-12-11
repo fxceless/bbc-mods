@@ -169,10 +169,19 @@ unsafe extern "win64" fn hook_load_tiled_image(
         let tex_mgr = sdk::read::<usize>(image_creator + 0x18).unwrap_or(0);
         if tex_mgr > 0x10000 {
             let a = atlas();
-            let (pixels, tag) = match tiled_id {
-                YOUTUBE_ICON_ID => (&a.youtube, "YouTube"),
-                SPOTIFY_ICON_ID => (&a.spotify, "Spotify"),
-                _ => (&a.custom, "CustomRadio"),
+            // The Spotify station shows the album art of the song that is playing; every other
+            // station keeps its drawn logo, and Spotify falls back to its logo until the art for
+            // the current track has arrived.
+            let art = crate::spotify_smtc::album_art_128();
+            let (pixels, tag): (&[u8], &str) = match tiled_id {
+                YOUTUBE_ICON_ID => (&a.youtube[..], "YouTube"),
+                SPOTIFY_ICON_ID => match art.as_deref() {
+                    Some(pixels) if pixels.len() == (ICON_SIZE * ICON_SIZE * 4) as usize => {
+                        (pixels, "Spotify album art")
+                    }
+                    _ => (&a.spotify[..], "Spotify"),
+                },
+                _ => (&a.custom[..], "CustomRadio"),
             };
             let img = unsafe { create_scaleform_raw_image(tex_mgr, pixels) };
             if img != 0 {
