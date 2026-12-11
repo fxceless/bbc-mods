@@ -114,6 +114,7 @@ url = https://streams.ilovemusic.de/iloveradio17.mp3
   - **F6** (or Media Play/Pause) — Play / Pause
   - **[ / ]** — Cycle Custom Stations
 - **Pause Menu → Mod Settings → Custom Radio**: Switch stations, adjust volume, toggle Headphones (Play on Foot), or click **Reload Stations** without restarting the game.
+- **Album art**: while the **Spotify** station is selected, its icon on the Radio Wheel shows the cover of the song that is playing. Every other station keeps its own icon, and Spotify falls back to its logo until the cover for the current song has arrived.
 
 ---
 
