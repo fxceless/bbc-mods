@@ -648,9 +648,16 @@ fn request_album_art(
         .name("custom-radio-art".into())
         .spawn(move || {
             match decode_image_rgba(&bytes, 128) {
-                Some(pixels) => {
+                Some(pixels) if looks_like_real_cover(&pixels) => {
                     *ALBUM_ART.lock().unwrap_or_else(|e| e.into_inner()) = Some((key.clone(), pixels));
                     tracing::info!("custom-radio: album art ready for [{key}]");
+                    crate::wheel::request_redraw();
+                }
+                Some(_) => {
+                    // Spotify sends its own white mark instead of a cover for some tracks; keep the
+                    // drawn logo rather than showing a grey logo in the square.
+                    tracing::info!("custom-radio: no real cover for [{key}], keeping the logo");
+                    *ALBUM_ART.lock().unwrap_or_else(|e| e.into_inner()) = Some((key.clone(), Vec::new()));
                     crate::wheel::request_redraw();
                 }
                 None => tracing::info!("custom-radio: album art could not be decoded for [{key}]"),
@@ -707,6 +714,25 @@ fn decode_image_rgba(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
         unpremultiply_rgba(&mut pixels);
         Some(pixels)
     }
+}
+
+/// True for a real cover: some pixels must carry colour. Spotify answers with a plain white mark
+/// (no colour at all) for tracks it has no artwork for, and that looks like a grey logo in the wheel.
+fn looks_like_real_cover(pixels: &[u8]) -> bool {
+    let mut opaque = 0usize;
+    let mut coloured = 0usize;
+    for px in pixels.chunks_exact(4) {
+        if px[3] < 32 {
+            continue;
+        }
+        opaque += 1;
+        let max = px[0].max(px[1]).max(px[2]);
+        let min = px[0].min(px[1]).min(px[2]);
+        if max - min > 24 {
+            coloured += 1;
+        }
+    }
+    opaque > 0 && coloured * 100 >= opaque * 2
 }
 
 /// Scaleform wants straight (non-premultiplied) RGBA for icon bitmaps.
