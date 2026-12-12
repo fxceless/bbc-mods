@@ -40,6 +40,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Interface, PWSTR};
 use windows_future::{AsyncStatus, IAsyncOperation};
 
+use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory2, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeMedianCut,
+    WICDecodeMetadataCacheOnLoad,
+};
+use windows::Win32::UI::Shell::SHCreateMemStream;
+
 use crate::audio::NowPlaying;
 
 static SAVED_ORIG_VOL: Mutex<Option<(String, f32)>> = Mutex::new(None);
@@ -583,6 +591,164 @@ fn fallback_send_transport(want_play: Option<bool>, skip_next: Option<bool>) -> 
     false
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Album art for the radio wheel icon
+
+/// Album art of the current track, already scaled to the wheel icon size (128x128 RGBA).
+static ALBUM_ART: Mutex<Option<(String, Vec<u8>)>> = Mutex::new(None);
+/// Track key of the artwork being fetched right now, so one track is never fetched twice.
+static ART_PENDING: Mutex<String> = Mutex::new(String::new());
+
+/// Pixels for the wheel icon: the current track's album art, or None while it is not ready.
+pub fn album_art_128() -> Option<Vec<u8>> {
+    ALBUM_ART
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|(_, pixels)| pixels.clone())
+}
+
+/// Track key of the album art held in [`ALBUM_ART`], so the same cover is not fetched twice.
+pub fn album_art_key() -> Option<String> {
+    ALBUM_ART
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|(key, _)| key.clone())
+}
+
+/// Fetches the album art in the background when the track changed, then asks for a wheel redraw.
+fn request_album_art(
+    props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
+    key: &str,
+) {
+    if album_art_key().as_deref() == Some(key) {
+        return;
+    }
+    {
+        let mut pending = ART_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.as_str() == key {
+            return;
+        }
+        *pending = key.to_string();
+    }
+    let Ok(thumb) = props.Thumbnail() else {
+        tracing::info!("custom-radio: no album art offered for [{key}]");
+        return;
+    };
+    // The WinRT thumbnail reference is not Send, so its bytes are read here and only the bytes
+    // go to the decode thread.
+    let Some(bytes) = read_thumbnail_bytes(&thumb) else {
+        tracing::info!("custom-radio: album art could not be read for [{key}]");
+        *ART_PENDING.lock().unwrap_or_else(|e| e.into_inner()) = String::new();
+        return;
+    };
+    let key = key.to_string();
+    let _ = std::thread::Builder::new()
+        .name("custom-radio-art".into())
+        .spawn(move || {
+            match decode_image_rgba(&bytes, 128) {
+                Some(pixels) if looks_like_real_cover(&pixels) => {
+                    *ALBUM_ART.lock().unwrap_or_else(|e| e.into_inner()) = Some((key.clone(), pixels));
+                    tracing::info!("custom-radio: album art ready for [{key}]");
+                    crate::wheel::request_redraw();
+                }
+                Some(_) => {
+                    // Spotify sends its own white mark instead of a cover for some tracks; keep the
+                    // drawn logo rather than showing a grey logo in the square.
+                    tracing::info!("custom-radio: no real cover for [{key}], keeping the logo");
+                    *ALBUM_ART.lock().unwrap_or_else(|e| e.into_inner()) = Some((key.clone(), Vec::new()));
+                    crate::wheel::request_redraw();
+                }
+                None => tracing::info!("custom-radio: album art could not be decoded for [{key}]"),
+            }
+            *ART_PENDING.lock().unwrap_or_else(|e| e.into_inner()) = String::new();
+        });
+}
+
+/// Reads the raw bytes (JPEG or PNG) of a media session thumbnail.
+fn read_thumbnail_bytes(thumb: &IRandomAccessStreamReference) -> Option<Vec<u8>> {
+    let stream = await_op(thumb.OpenReadAsync().ok()?, Duration::from_millis(1500))?;
+    let len = stream.Size().ok()? as usize;
+    if len == 0 || len > 16 * 1024 * 1024 {
+        return None;
+    }
+    let reader = DataReader::CreateDataReader(&stream).ok()?;
+    await_op(reader.LoadAsync(len as u32).ok()?, Duration::from_millis(2000))?;
+    let mut buf = vec![0u8; len];
+    reader.ReadBytes(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// Decodes any Windows image format (JPEG, PNG, ...) to `size` x `size` RGBA8 with WIC.
+fn decode_image_rgba(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
+    ensure_mta();
+    // SAFETY: WIC works on the byte buffer we own; every COM object is released when it drops.
+    unsafe {
+        let stream = SHCreateMemStream(Some(bytes))?;
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory2, None, CLSCTX_ALL).ok()?;
+        let decoder = factory
+            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnLoad)
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let scaler = factory.CreateBitmapScaler().ok()?;
+        scaler
+            .Initialize(&frame, size, size, WICBitmapInterpolationModeFant)
+            .ok()?;
+        let converter = factory.CreateFormatConverter().ok()?;
+        converter
+            .Initialize(
+                &scaler,
+                &GUID_WICPixelFormat32bppRGBA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeMedianCut,
+            )
+            .ok()?;
+        let mut pixels = vec![0u8; (size * size * 4) as usize];
+        converter
+            .CopyPixels(std::ptr::null(), size * 4, &mut pixels)
+            .ok()?;
+        unpremultiply_rgba(&mut pixels);
+        Some(pixels)
+    }
+}
+
+/// True for a real cover: some pixels must carry colour. Spotify answers with a plain white mark
+/// (no colour at all) for tracks it has no artwork for, and that looks like a grey logo in the wheel.
+fn looks_like_real_cover(pixels: &[u8]) -> bool {
+    let mut opaque = 0usize;
+    let mut coloured = 0usize;
+    for px in pixels.chunks_exact(4) {
+        if px[3] < 32 {
+            continue;
+        }
+        opaque += 1;
+        let max = px[0].max(px[1]).max(px[2]);
+        let min = px[0].min(px[1]).min(px[2]);
+        if max - min > 24 {
+            coloured += 1;
+        }
+    }
+    opaque > 0 && coloured * 100 >= opaque * 2
+}
+
+/// Scaleform wants straight (non-premultiplied) RGBA for icon bitmaps.
+fn unpremultiply_rgba(pixels: &mut [u8]) {
+    for px in pixels.chunks_exact_mut(4) {
+        let a = px[3];
+        if a == 0 || a == 255 {
+            continue;
+        }
+        let inv = 255.0 / a as f32;
+        for c in 0..3 {
+            px[c] = ((px[c] as f32) * inv).min(255.0) as u8;
+        }
+    }
+}
+
 /// Reads current Spotify (Desktop or Web Player) track metadata & playback timeline.
 /// Tries SMTC (bounded 1.2s timeout), then seamlessly falls back to direct WASAPI + 50ms window title!
 pub fn query_now_playing(station_name: &str) -> Option<NowPlaying> {
@@ -617,6 +783,8 @@ pub fn query_now_playing(station_name: &str) -> Option<NowPlaying> {
 
         let final_title = if title.is_empty() { "Spotify".to_string() } else { title };
         let final_artist = if artist.is_empty() { source_fallback.to_string() } else { artist };
+        // The wheel icon art follows the track.
+        request_album_art(&props, &format!("{final_artist} - {final_title}"));
         // Keep TrackClock synced with SMTC timeline so 4 Hz UI wheel updates tick smoothly between polls.
         {
             let mut g = TRACK_CLOCK.lock().unwrap_or_else(|e| e.into_inner());
