@@ -49,8 +49,11 @@ const RVA_PUT_PIECE: usize = 0x0385_0C10;
 const RVA_LOCK: usize = 0x0000_4B40;
 const RVA_UNLOCK: usize = 0x04D9_DAB0;
 const RVA_NATIVES_LOCK: usize = 0x0AAD_44E0;
+const RVA_CLOTH_LOCK: usize = 0x0789_5AB8;
 const RVA_PLAYER_PED: usize = 0x0AB5_6E38;
 const RVA_ITEM_DEF: usize = 0x0006_5FB0;
+const RVA_GET_NUDE_TOKEN: usize = 0x03E4_9960;
+const RVA_WHITELIST_ADD: usize = 0x0277_6A40;
 const RVA_COMP_MUL: usize = 0x0ABB_EECC;
 const RVA_COMP_TABLE: usize = 0x0ABB_EED8;
 const RVA_COMP_POOL: usize = 0x0ABB_EEE8;
@@ -62,6 +65,8 @@ const RVA_QUICK_SELECT_STATE: usize = 0x09DC_62D0;
 const RVA_PAD_SET_BUTTON: usize = 0x0439_EEB0;
 const IS_WHEEL_UP_ENTRY: &[u8] = &[0x48, 0x8B, 0x05, 0xB1, 0xFF, 0x86, 0x09, 0x0F, 0xB7, 0x50, 0x28];
 const PAD_SET_BUTTON_ENTRY: &[u8] = &[0xB8, 0x01, 0x00, 0x00, 0x00, 0xC4, 0xE2, 0x69, 0xF7, 0xC0];
+const GET_NUDE_TOKEN_ENTRY: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD6, 0x89, 0xCA, 0x44];
+const WHITELIST_ADD_ENTRY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48];
 
 /// Entry bytes checked before anything is called (another game build leaves the mod off).
 const ENTRIES: &[(usize, &[u8])] = &[
@@ -70,6 +75,8 @@ const ENTRIES: &[(usize, &[u8])] = &[
     (RVA_UI_REFRESH_OBJECT, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89]),
     (RVA_IS_WHEEL_UP, IS_WHEEL_UP_ENTRY),
     (RVA_PAD_SET_BUTTON, PAD_SET_BUTTON_ENTRY),
+    (RVA_GET_NUDE_TOKEN, GET_NUDE_TOKEN_ENTRY),
+    (RVA_WHITELIST_ADD, WHITELIST_ADD_ENTRY),
 ];
 
 const WHEEL_ROOT: u32 = 0xaae9_639c;
@@ -365,6 +372,17 @@ const VICKI_TOP: &[(u32, u32)] = &[
 ];
 const VICKI_MODEL: u64 = 0x6307_3d1e_e4a0_783a;
 const NUDE_BOTTOM: &[(u32, u32)] = &[(0x5ba5_864b, 0xc8bc_4e01), (0x1058_a252, 0xa228_cc57)];
+/// Mandy-tone-group genitals (`packs.rpf@3a60010`, diffuse `0x02c1b0930d8c1f3f`, exact match to Mandy's
+/// `bodylowers 0x2d33_8191`), paired with shared pubic hair (`0x1058_a252`, from Lucia's pack).
+const MANDY_BOTTOM: &[(u32, u32)] = &[(0x1ee1_efb2, 0xc8bc_4e01), (0x1058_a252, 0xa228_cc57)];
+/// Vicki's exact bespoke-diffuse genitals (`packs.rpf@42a1010`, key `0x701b_45ec_e9ee_f895`, diffuse
+/// `0x58bbf89c48a2b1f6` = byte-for-byte match to Vicki's `bodylowers 0x322b_75c7`), paired with shared
+/// pubic hair (`0x1058_a252`, from Lucia's pack).
+const VICKI_BOTTOM: &[(u32, u32)] = &[(0x0d0f_4c0d, 0xc8bc_4e01), (0x1058_a252, 0xa228_cc57)];
+/// Pieces defined in `packs.rpf@3a60010` (`MANDY_NIPPLE_KEY = 0x60c2_ed33_168c_a0ab`).
+const PACK_3A60010_ITEMS: &[u32] = &[0x768f_20fb, 0x1ee1_efb2];
+/// Pieces defined in `packs.rpf@42a1010` (`VICKI_GENITAL_KEY = 0x701b_45ec_e9ee_f895`).
+const PACK_42A1010_ITEMS: &[u32] = &[0x0d0f_4c0d];
 
 fn on_lucias_model(ped: usize) -> bool {
     read::<usize>(ped + 0x20).and_then(|a| read::<u64>(a + 0x60)) == Some(LUCIA_MODEL)
@@ -373,10 +391,13 @@ fn on_lucias_model(ped: usize) -> bool {
 /// The nude pieces that taking off wheel item `i` uncovers: Top (0) / Bra+Pasties (1) the chest,
 /// Bottoms (2) / Underwear (3) below.
 fn nude_for(i: usize) -> &'static [(u32, u32)] {
+    let who = crate::swap::lucia_plays_as();
     match i {
-        0 | 1 if crate::swap::lucia_plays_as() == VICKI_MODEL => VICKI_TOP,
-        0 | 1 if crate::swap::lucia_plays_as() == MANDY_MODEL => MANDY_TOP,
+        0 | 1 if who == VICKI_MODEL => VICKI_TOP,
+        0 | 1 if who == MANDY_MODEL => MANDY_TOP,
         0 | 1 => NUDE_TOP,
+        2 | 3 if who == MANDY_MODEL => MANDY_BOTTOM,
+        2 | 3 if who == VICKI_MODEL => VICKI_BOTTOM,
         2 | 3 => NUDE_BOTTOM,
         _ => &[],
     }
@@ -1258,13 +1279,16 @@ fn work(now: u64) {
         st.model = model;
         st.who = who;
         if who == MANDY_MODEL {
-            // Preload Mandy-tone-group nipple pack (3a60010) and Lucia's own look files so Mandy's
-            // nude pieces are already streamed before the user even opens the CLOTHES wheel.
+            // Preload 3a60010 (Mandy nipples 0x768f_20fb + Caucasian genitals 0x1ee1_efb2) and Lucia's
+            // own look files (pubic hair 0x1058_a252) before the user opens the CLOTHES wheel.
             crate::swap::load_mandy_nipple_files();
             crate::swap::load_own_look_files(0);
         } else if who == VICKI_MODEL {
-            // Preload Vicki's pack so her own nipple piece (0xc4f3_abea) is always ready.
+            // Preload Vicki's pack (nipples 0xc4f3_abea + overlays), 42a1010 (Vicki's exact-diffuse
+            // genitals 0x0d0f_4c0d), and Lucia's own look files (pubic hair 0x1058_a252).
             crate::swap::load_wardrobe_pack(2);
+            crate::swap::load_vicki_genital_files();
+            crate::swap::load_own_look_files(0);
         }
     }
     // Vicki's nude base: once it is on (her nipples piece shows in the worn list) or after 8 s, the base's clothes come
@@ -1275,12 +1299,38 @@ fn work(now: u64) {
             let off: Vec<Piece> = w.iter().copied().filter(|p| item_of(p.slot).is_some() && !keep.iter().any(|k| k.item == p.item)).collect();
             let on: Vec<Piece> = keep.iter().copied().filter(|k| !w.iter().any(|p| p.item == k.item)).collect();
             log(format!("{} UNDRESS Vicki: nude base on; {} of its clothing pieces off, {} of hers back on", ms(), off.len(), on.len()));
-            let mut batch = Vec::with_capacity(off.len() + on.len());
+            let mut batch = Vec::with_capacity(off.len() + on.len() + 4);
             for p in off {
                 batch.push(Step { piece: p, add: false });
             }
             for p in on {
                 batch.push(Step { piece: p, add: true });
+            }
+            // If Bottoms/Underwear triggered the rebase, also apply Vicki's exact-diffuse genitals + pubic hair
+            // (her look 0x738ab724 defines only chest pieces, not genitals).
+            if !st.taken[2].is_empty() || !st.taken[3].is_empty() {
+                crate::swap::load_vicki_genital_files();
+                crate::swap::load_own_look_files(0);
+                st.readds = 0;
+                for &(item, slot) in VICKI_BOTTOM {
+                    if !w.iter().any(|p| p.item == item) {
+                        for p in &w {
+                            if p.slot == slot && p.item != item {
+                                batch.push(Step { piece: *p, add: false });
+                            }
+                        }
+                        let piece = Piece { item, variant: BASE_VARIANT, slot };
+                        if !st.added.iter().any(|p| p.item == item) {
+                            st.added.push(piece);
+                        }
+                        if crate::wardrobe::item_def_exists(item) {
+                            batch.push(Step { piece, add: true });
+                            log(format!("{} UNDRESS Vicki rebase: adding nude piece {item:08x} in slot {slot:08x}", ms()));
+                        } else {
+                            log(format!("{} UNDRESS Vicki rebase: deferring nude piece {item:08x} in slot {slot:08x} until streamed", ms()));
+                        }
+                    }
+                }
             }
             if !batch.is_empty() {
                 st.queue.push_back(batch);
@@ -1338,15 +1388,20 @@ fn work(now: u64) {
         }
         // The nude pieces we added, while anything is still off: if the game dressed them away, on again.
         if st.taken.iter().any(|t| !t.is_empty()) && st.readds < 5 {
-            let lost: Vec<Step> = st
-                .added
-                .iter()
-                .filter(|p| !now_worn.iter().any(|w| w.item == p.item) && crate::wardrobe::item_def_exists(p.item))
-                .map(|p| Step { piece: *p, add: true })
-                .collect();
+            let mut lost = Vec::new();
+            for p in &st.added {
+                if !now_worn.iter().any(|w| w.item == p.item) && crate::wardrobe::item_def_exists(p.item) {
+                    for w in &now_worn {
+                        if w.slot == p.slot && w.item != p.item {
+                            lost.push(Step { piece: *w, add: false });
+                        }
+                    }
+                    lost.push(Step { piece: *p, add: true });
+                }
+            }
             if !lost.is_empty() {
                 st.readds += 1;
-                log(format!("{} UNDRESS {} added nude piece(s) were gone: putting them on again ({} of 5)", ms(), lost.len(), st.readds));
+                log(format!("{} UNDRESS {} added nude step(s) needed: putting them on again ({} of 5)", ms(), lost.len(), st.readds));
                 if st.readds == 5 {
                     log(format!("{} UNDRESS the game keeps dropping the added nude pieces: given up", ms()));
                 }
@@ -1394,12 +1449,20 @@ fn use_item(player: usize, i: usize) {
         let mut batch: Vec<Step> = pieces.iter().copied().map(|piece| Step { piece, add: false }).collect();
         st.taken[i].extend(pieces);
         if on_lucias_model(player) {
-            // Lucia's own files are needed only for Lucia's pieces (Vicki's comes with her look; Mandy's comes from 3a60010).
+            // Lucia's own files are needed only for Lucia's pieces (Vicki's top comes from Vicki's pack;
+            // Mandy nipples + Caucasian genitals 0x1ee1_efb2 come from 3a60010).
             let need_mandy = nude_for(i).iter().any(|&(item, _)| {
-                !list.iter().any(|p| p.item == item) && MANDY_TOP.iter().any(|m| m.0 == item)
+                !list.iter().any(|p| p.item == item) && PACK_3A60010_ITEMS.contains(&item)
             });
             if need_mandy {
                 crate::swap::load_mandy_nipple_files();
+                st.readds = 0;
+            }
+            let need_vicki_gen = nude_for(i).iter().any(|&(item, _)| {
+                !list.iter().any(|p| p.item == item) && PACK_42A1010_ITEMS.contains(&item)
+            });
+            if need_vicki_gen {
+                crate::swap::load_vicki_genital_files();
                 st.readds = 0;
             }
             let need_vicki = nude_for(i).iter().any(|&(item, _)| {
@@ -1412,7 +1475,8 @@ fn use_item(player: usize, i: usize) {
             let needed = nude_for(i).iter().any(|&(item, _)| {
                 !list.iter().any(|p| p.item == item)
                     && !VICKI_TOP.iter().any(|v| v.0 == item)
-                    && !MANDY_TOP.iter().any(|m| m.0 == item)
+                    && !PACK_3A60010_ITEMS.contains(&item)
+                    && !PACK_42A1010_ITEMS.contains(&item)
             });
             if needed {
                 // Run 10: Lucia's pieces put on Mandy's look were dropped at once (Mandy's files define no nude piece;
@@ -1466,9 +1530,54 @@ fn use_item(player: usize, i: usize) {
     }
 }
 
+/// Registers an item's `0x92f4b557` genitals/nude token in the engine's global whitelist
+/// (`0x1478a94e0`, checked by `req_add` at `0x141d8e224..0x141d8e25d`). Rockstar's own
+/// `0x142773ff0` only whitelists Jason (`0x7d49e472`/`0x76978833`) and Lucia
+/// (`0x5ba5864b`/`0x1058a252`/`0xc4a50ff5`), so `req_add` silently rejects Mandy's
+/// `0x1ee1_efb2` and Vicki's `0x0d0f_4c0d` unless their tokens are registered via `0x142776a40`.
+fn whitelist_nude_token(item: u32, variant: u32) {
+    let b = base();
+    if b == 0 {
+        return;
+    }
+    // SAFETY: entry bytes of RVA_GET_NUDE_TOKEN and RVA_WHITELIST_ADD verified at install;
+    // exact call sequence of `0x14277403f..0x142774068`, serialized under `RVA_CLOTH_LOCK`
+    // (`0x147895ab8`, the same lock `req_add` acquires at `0x141d8e133`).
+    unsafe {
+        let item_def: extern "win64" fn(u32, u32) -> usize = std::mem::transmute(b + RVA_ITEM_DEF);
+        let get_token: extern "win64" fn(u32, u32, u32) -> usize = std::mem::transmute(b + RVA_GET_NUDE_TOKEN);
+        let whitelist_add: extern "win64" fn(u64) = std::mem::transmute(b + RVA_WHITELIST_ADD);
+        let lock: extern "win64" fn(usize) = std::mem::transmute(b + RVA_LOCK);
+        let unlock: extern "win64" fn(usize) = std::mem::transmute(b + RVA_UNLOCK);
+
+        let def = item_def(0, item);
+        if def < 0x1_0000 {
+            return;
+        }
+        let id = read::<u32>(def).unwrap_or(item);
+        let tag = get_token(id, variant, 0);
+        if tag < 0x1_0000 {
+            return;
+        }
+        let token = read::<u64>(tag + 8).unwrap_or(0);
+        if token == 0 {
+            return;
+        }
+        lock(b + RVA_CLOTH_LOCK);
+        whitelist_add(token);
+        unlock(b + RVA_CLOTH_LOCK);
+        log(format!("{} UNDRESS whitelisted nude token {token:016x} for item {item:08x}/{variant:08x}", ms()));
+    }
+}
+
 fn apply_batch(ped: usize, batch: &[Step]) {
     if batch.is_empty() {
         return;
+    }
+    for s in batch {
+        if s.add && (PACK_3A60010_ITEMS.contains(&s.piece.item) || PACK_42A1010_ITEMS.contains(&s.piece.item)) {
+            whitelist_nude_token(s.piece.item, s.piece.variant);
+        }
     }
     let raw: Vec<(u32, u32, bool)> = batch.iter().map(|s| (s.piece.item, s.piece.variant, s.add)).collect();
     let res = crate::wardrobe::apply_pieces_atomic(ped, &raw);

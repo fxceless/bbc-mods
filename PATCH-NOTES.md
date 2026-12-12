@@ -1,33 +1,32 @@
-## BBC Mods v0.7.6 + BBC Mod Manager v0.3.8 — Patch Notes
+## BBC Mods v0.7.7 + BBC Mod Manager v0.3.9 — Patch Notes
 
-### NEW — VISF (VI Sex Framework) v0.1.0 — Work In Progress (`bbc_mods.dll` + 2 Animation Packs)
+### Undress, Character Swap & Wardrobe v1.0.2 (`bbc_mods.dll`)
+- **Fixed Mandy & Vicki skin-tone-matched genitals (zero seam, exact body skin match):**
+  - **Mandy** now equips her exact lower-body diffuse genitals piece (**`0x1EE1_EFB2`**, `packs.rpf@3a60010`, diffuse `0x02c1b0930d8c1f3f` = byte-for-byte match to Mandy's `bodylowers`) instead of Lucia's darker `0x5BA5_864B`.
+  - **Vicki** now equips her exact bespoke lower-body diffuse genitals piece (**`0x0D0F_4C0D`**, `packs.rpf@42a1010`, diffuse `0x58bbf89c48a2b1f6` = byte-for-byte match to Vicki's `bodylowers`).
+  - **Lucia** continues to wear her own `0x5BA5_864B` untouched.
+- **Root-cause engine fix (`req_add` genitals token whitelist):** GTA 6's clothing composer (`0x141D8E120`) rejects any non-protagonist genitals piece whose `0x92f4b557` token isn't registered in the engine's global whitelist (`0x1478A94E0`, where Rockstar only hardcoded Jason and Lucia). Undress now registers Mandy's and Vicki's tokens via the engine's own `0x142776A40` under the clothing lock before applying, and streams all looks of both packs so `0x1EE1_EFB2` and `0x0D0F_4C0D` attach cleanly on the first try with zero drops.
+- **Vicki first-takeoff rebase fix:** Taking off Vicki's **Bottoms** or **Underwear** first (before Top/Bra) now also attaches Vicki's `0x0D0F_4C0D` genitals + `0x1058_A252` pubic hair as soon as her nude base rebase finishes.
+
+### VISF — VI Sex Framework (WIP) v0.1.1 (`bbc_mods.dll` + 2 Animation Packs)
 - **Standalone repository:** **[github.com/fxceless/VISF](https://github.com/fxceless/VISF)**
-- **Work In Progress (WIP):** Opt-in (off by default) under **BBC Mod Manager → Mods → VISF — VI Sex Framework (WIP)** and **Pause Menu → Mod Settings → Intimacy**. More partners, scenes, animations, and options will be added in future updates.
-- **⚠️ Multi-Mod Compatibility Warning:** Because VISF is currently a WIP, **having other mods enabled alongside VISF may potentially cause bugs or conflicts**. If you run into issues, disable other mods while using VISF (or try the standalone VISF-only package at **[fxceless/VISF Releases](https://github.com/fxceless/VISF/releases)**).
-- **What's Included in v0.1.0 (WIP):**
-  - **Mandy — *Pipework* (`COM_KBOS_NEIGHB`) Mission Hook:** Native in-game choice modal to stay with Mandy after fixing her sink instead of Jason rejecting her.
-  - **Mandy — Native Contacts & WhatUp! Bootycall (Post-Pipework Free-Roam):** Unlocks automatically after *Pipework* while playing as Jason (hidden on pre-Pipework saves). Text Mandy natively in WhatUp! to either pick her up outside her Key Lento house (Mode A — she joins Jason's native `CPedGroup`, boards cars, and rides home) or have her walk right up to Jason's crib (Mode B — ~5 s walk up the stairs). At any safehouse on foot near Mandy, press **`Y` / `E`** (*Spend Time With Mandy*) or **`X` / `G`** (*Send Mandy Home*); prompts hide automatically while inside vehicles so `Y` always exits cars cleanly.
-  - **19 Paired Positions Included Automatically:** Bundles `mods/intimacy/packs/mandy_bedroom_core` (11 positions) and `mods/intimacy/packs/billyy_extended` (8 positions) directly in `bbc-mods-universal-0.7.6.zip`, with smooth cross-fades, breast & booty spring-damper physics, dynamic facial expressions, native GTA 6 VOFX voice audio, and orbit/POV scene camera.
-- **Mandy Complete Body Setup (Areolas + Nipples + Skin-Tone-Matched Vagina):**
-  - **Skin-tone-matched vagina (`0x1EE1_EFB2`) & nipples (`0x768F_20FB`):** Equipped **automatically at runtime** by VISF during scenes (zero game-file edits needed for her vagina) and restored cleanly on exit.
-  - **Matching rosy-tan chest areolas:** Click **Apply Mandy Areola Patch** right on the **VISF** tab (or **Undress, Character Swap & Wardrobe** tab) in **BBC Mod Manager v0.3.8**, or run standalone **`Mandy-Areola-Patcher.exe`**. Automatically backs up `data\ttdb\peds\ttdb_peds_1_3.ttpf` (`ttdb_peds_1_3.ttpf.bbc-orig`) with 1-click Restore anytime.
+- **Fixed Mandy's skin-tone-matched vagina (`0x1EE1_EFB2`) actually rendering during VISF scenes:** Ported the exact same engine token whitelist registration (`0x143E49960` → `0x142776A40` under `RVA_CLOTH_LOCK`) into VISF's atomic undress path so `req_add` no longer silently drops Mandy's `0x1EE1_EFB2` mesh mid-scene.
+- **⚠️ Multi-Mod Compatibility Warning (WIP):** VISF is still a Work In Progress — **having other mods enabled alongside VISF may potentially cause bugs or conflicts**. More partners, scenes, animations, and options will be added in future updates.
 
-### BBC Mod Manager v0.3.8 (`BBC-Mod-Manager.exe`)
-- Added **VISF — VI Sex Framework (WIP)** tab with master toggle (off by default), all VISF sub-toggles, prominent WIP & multi-mod compatibility notice, and the **1-click Mandy Skin & Areola Texture Patch** card right on the VISF tab.
-- Automatically installs both bundled VISF `.panim` animation packs (`mods\intimacy\packs\`) when installing/updating the universal mod package.
-- Updated built-in mod catalog to **v0.7.6**.
+### BBC Mod Manager v0.3.9 (`BBC-Mod-Manager.exe`)
+- Updated built-in mod catalog to **v0.7.7** (`Undress, Character Swap & Wardrobe v1.0.2`, `VISF v0.1.1`).
 
 ### Included Mods
 - **Mod Settings** v0.2.0 (`Pause Menu → Mod Settings`)
 - **Custom Radio & Free Spotify** v0.2.2 (`custom_radio.dll`)
-- **Undress, Character Swap & Wardrobe** v1.0.1 (`bbc_mods.dll`) + **Mandy Skin & Areola Texture Patcher**
+- **Undress, Character Swap & Wardrobe** v1.0.2 (`bbc_mods.dll`) + **Mandy Skin & Areola Texture Patcher**
 - **Classic Mode** v0.2.1 (`bbc_mods.dll`)
 - **First Person** v0.1.0 (`bbc_mods.dll`)
-- **VISF — VI Sex Framework (WIP)** v0.1.0 (`bbc_mods.dll` + 19 bundled `.panim` animations, opt-in)
+- **VISF — VI Sex Framework (WIP)** v0.1.1 (`bbc_mods.dll` + 19 bundled `.panim` animations, opt-in)
 
 ### Downloads
 - **`BBC-Mod-Manager.exe`** — 1-click installer, mod switcher, Mandy Skin & Areola Texture Patcher, LARP updater & auto-updater (recommended).
 - **`Mandy-Areola-Patcher.exe`** — Standalone 1-click Mandy Skin & Areola Texture Patcher.
-- **`bbc-mods-universal-0.7.6.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for any stock LARP v1.2.2+ release.
+- **`bbc-mods-universal-0.7.7.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for any stock LARP v1.2.2+ release.
 - **`PATCH-NOTES.txt`** — Full patch notes for this release.
 - **`catalog.json`** — Update manifest used automatically by BBC Mod Manager.

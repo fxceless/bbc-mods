@@ -52,9 +52,16 @@ pub fn wear_vicki_nude_base() {
     wears::wear_outfit(0);
 }
 
-/// For Undress: have the game load Mandy-tone nipple files (`packs.rpf@3a60010`, piece `0x768f_20fb`) for Mandy.
+/// For Undress: have the game load Mandy-tone nipple + genitals files (`packs.rpf@3a60010`,
+/// pieces `0x768f_20fb` and `0x1ee1_efb2`) for Mandy.
 pub fn load_mandy_nipple_files() {
     wears::load_mandy_nipple_files(0);
+}
+
+/// For Undress: have the game load Vicki-tone genitals files (`packs.rpf@42a1010`,
+/// piece `0x0d0f_4c0d`, lower diffuse `0x58bbf89c48a2b1f6`) for Vicki.
+pub fn load_vicki_genital_files() {
+    wears::load_vicki_genital_files(0);
 }
 
 /// For Undress: have the game load lead `lead`'s own look's files (0 Lucia, 1 Jason) while they wear someone else.

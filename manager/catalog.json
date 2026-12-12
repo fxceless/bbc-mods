@@ -1,5 +1,5 @@
 {
-  "version": "0.7.6",
+  "version": "0.7.7",
   "base": "LarpCity (Universal)",
   "package": null,
   "previous": [],
@@ -33,10 +33,10 @@
     {
       "id": "undress-wardrobe",
       "name": "Undress, Character Swap & Wardrobe",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "tag": "WARDROBE",
       "always_on": false,
-      "description": "Adds a dedicated CLOTHES tab to the loadout wheel (WEAPONS | ITEMS | CLOTHES — cycle with RB/Q, toggle Top, Bra/Pasties, Bottoms, Underwear, Shoes, and Accessories live with A/Cross/Enter or D-pad Down; works in both Hold and Hold & Release loadout modes), lets Lucia play as herself, Mandy, or Vicki under Pause Menu > Mod Settings > Undress (preserving each character's own body shape, skin, and nipples/areolas), includes a 1-click Mandy Skin & Areola Texture Patch below (with automatic backup & restore), and adds a 'Mandy and Vicki' mix-and-match tab with 33 outfits & pieces to Lucia/Mandy/Vicki's safehouse wardrobe.",
+      "description": "Adds a dedicated CLOTHES tab to the loadout wheel (WEAPONS | ITEMS | CLOTHES — cycle with RB/Q, toggle Top, Bra/Pasties, Bottoms, Underwear, Shoes, and Accessories live with A/Cross/Enter or D-pad Down; works in both Hold and Hold & Release loadout modes), lets Lucia play as herself, Mandy, or Vicki under Pause Menu > Mod Settings > Undress (preserving each character's own body shape, skin, nipples/areolas, and exact skin-tone-matched genitals for Lucia, Mandy, and Vicki), includes a 1-click Mandy Skin & Areola Texture Patch below (with automatic backup & restore), and adds a 'Mandy and Vicki' mix-and-match tab with 33 outfits & pieces to Lucia/Mandy/Vicki's safehouse wardrobe.",
       "switches": [
         {
           "key": "undress.on",
@@ -119,7 +119,7 @@
     {
       "id": "intimacy",
       "name": "VISF — VI Sex Framework (WIP)",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "tag": "WIP",
       "always_on": false,
       "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 (standalone repo: github.com/fxceless/VISF). Currently features Mandy (Pipework sink mission branch + native Contacts & WhatUp! Bootycall with car pickup or crib walk-up, native CPedGroup companion AI, and 19 paired positions across 2 included .panim packs, with breast/booty physics, facial expressions, native voice audio, and orbit/POV camera). More partners, scenes, and options will be added in future updates. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. MANDY BODY SETUP: VISF automatically equips Mandy's skin-tone-matched vagina and nipples at runtime; click Apply Mandy Areola Patch below to add her matching rosy-tan chest areolas.",

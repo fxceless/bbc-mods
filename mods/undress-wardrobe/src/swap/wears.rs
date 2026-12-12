@@ -674,17 +674,62 @@ static WEAR_TRIES: AtomicUsize = AtomicUsize::new(0);
 const VICKI_KEY: u64 = 0x6307_3d1e_e4a0_783a;
 const MANDY_KEY: u64 = 0x9546_0bfd_b390_7738;
 const VICKI_STAGE_LOOK: u32 = 0x738a_b724;
-/// Ped model (`packs.rpf@3a60010`) that defines Mandy-tone-group nipples `0x768f_20fb`
-/// (diffuse `27d85c83d55837f1`, the same texture as Mandy's own `bodyuppers 0x806b_7d17`).
+/// Ped model (`packs.rpf@3a60010`, `cs_pricilla`) that defines both Mandy-tone-group nipples `0x768f_20fb`
+/// (diffuse `27d85c83d55837f1`, matching Mandy's `bodyuppers 0x806b_7d17`) and Mandy-tone-group genitals
+/// `0x1ee1_efb2` (diffuse `0x02c1b0930d8c1f3f`, exact match to Mandy's `bodylowers 0x2d33_8191`).
 const MANDY_NIPPLE_KEY: u64 = 0x60c2_ed33_168c_a0ab;
-const MANDY_NIPPLE_LOOK: u32 = 0x2c2c_6fcf;
+/// Ped model (`packs.rpf@42a1010`, verified present in runtime ped table) that defines Vicki's exact
+/// bespoke-diffuse genitals `0x0d0f_4c0d` (diffuse `0x58bbf89c48a2b1f6`, byte-for-byte match to Vicki's
+/// `bodylowers 0x322b_75c7`).
+const VICKI_GENITAL_KEY: u64 = 0x701b_45ec_e9ee_f895;
 
 static MANDY_NIPPLE_FILES: [AtomicBool; settings::LEADS] = [AtomicBool::new(false), AtomicBool::new(false)];
+static VICKI_GENITAL_FILES: [AtomicBool; settings::LEADS] = [AtomicBool::new(false), AtomicBool::new(false)];
 
 pub fn load_mandy_nipple_files(lead: usize) {
     if let Some(f) = MANDY_NIPPLE_FILES.get(lead) {
         f.store(true, Relaxed);
     }
+}
+
+pub fn load_vicki_genital_files(lead: usize) {
+    if let Some(f) = VICKI_GENITAL_FILES.get(lead) {
+        f.store(true, Relaxed);
+    }
+}
+
+/// Requests every look of `key` onto both `lead` and the source model itself (mirroring `intimacy`'s
+/// proven streaming pattern) so every piece and drawable/texture in that pack is streamed and accepted
+/// by the clothing composer.
+fn ask_all_looks_of(lead: &Lead, key: u64, label: &str) {
+    let Some(src) = lookup(key) else {
+        say(format_args!("{}: {label} pack {key:016x} not found in ped table", lead.name));
+        return;
+    };
+    let lead_num = lead.number.load(Relaxed) as u32;
+    let filed = mem::u32(src.record + RECORD_WARDROBE).unwrap_or(0);
+    let mut count = 0usize;
+    let mut first = 0u32;
+    while count < 64 {
+        let (l, under) = look_of(src.number, count);
+        let id = u32::from_le_bytes([l[0], l[1], l[2], l[3]]);
+        if (filed != 0 && under != filed) || (count > 0 && id == first) {
+            break;
+        }
+        if count == 0 {
+            first = id;
+        }
+        let kept: &'static mut [u8; 16] = Box::leak(Box::new(l));
+        ask_files(lead_num, kept.as_ptr() as usize);
+        if src.number != lead_num {
+            ask_files(src.number, kept.as_ptr() as usize);
+        }
+        count += 1;
+    }
+    say(format_args!(
+        "{}: {label} pack ({key:016x}, model {}, filed 0x{filed:08x}, {count} look(s)) files asked for",
+        lead.name, src.number
+    ));
 }
 
 pub fn wear_outfit(lead: usize) {
@@ -1167,21 +1212,10 @@ unsafe extern "C" fn tick(_regs: *mut Regs) {
     }
     for lead in &LEADS {
         if MANDY_NIPPLE_FILES[lead.index].swap(false, Relaxed) && lead.known() {
-            if let Some(src) = lookup(MANDY_NIPPLE_KEY) {
-                let count = (0..MOST_LOOKS).take_while(|&i| i == 0 || look_of(src.number, i).1 == look_of(src.number, 0).1).count();
-                let idx = (0..count)
-                    .find(|&i| {
-                        let (l, _) = look_of(src.number, i);
-                        u32::from_le_bytes([l[0], l[1], l[2], l[3]]) == MANDY_NIPPLE_LOOK
-                    })
-                    .unwrap_or(0);
-                let (l, _) = look_of(src.number, idx);
-                let kept: &'static mut [u8; 16] = Box::leak(Box::new(l));
-                ask_files(lead.number.load(Relaxed) as u32, kept.as_ptr() as usize);
-                say(format_args!("{}: Mandy-tone nipple look {idx}'s files were asked for (Undress: 0x768f20fb on Mandy)", lead.name));
-            } else {
-                say(format_args!("{}: Mandy-tone nipple pack {MANDY_NIPPLE_KEY:016x} not found in ped table", lead.name));
-            }
+            ask_all_looks_of(lead, MANDY_NIPPLE_KEY, "Mandy nude (0x768f20fb + 0x1ee1efb2)");
+        }
+        if VICKI_GENITAL_FILES[lead.index].swap(false, Relaxed) && lead.known() {
+            ask_all_looks_of(lead, VICKI_GENITAL_KEY, "Vicki genitals (0x0d0f4c0d)");
         }
     }
     for lead in &LEADS {
