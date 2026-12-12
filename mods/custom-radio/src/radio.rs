@@ -42,6 +42,7 @@ struct YtStationCache {
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static SELECTED_STATION: AtomicUsize = AtomicUsize::new(0);
+static SPOTIFY_SELECTED: AtomicBool = AtomicBool::new(false);
 static USER_PAUSED: AtomicBool = AtomicBool::new(false);
 static VOLUME_PCT: AtomicU8 = AtomicU8::new(70);
 static PLAY_ON_FOOT: AtomicBool = AtomicBool::new(false);
@@ -85,6 +86,10 @@ static RT: OnceLock<Arc<Runtime>> = OnceLock::new();
 
 pub fn is_enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn is_spotify_selected() -> bool {
+    SPOTIFY_SELECTED.load(Ordering::Acquire)
 }
 
 pub fn current_volume_pct() -> u8 {
@@ -466,6 +471,9 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                 active_idx = 0;
                 active_is_spotify = false;
                 SELECTED_STATION.store(0, Ordering::Release);
+                if SPOTIFY_SELECTED.swap(false, Ordering::AcqRel) {
+                    wheel::request_redraw();
+                }
                 game_bridge::set_mute_game_radio(false);
                 wheel::clear_dynamic_labels();
             }
@@ -603,6 +611,10 @@ fn coordinator_thread(rt: Arc<Runtime>) {
                         }
                     }
                 }
+            }
+            let prev_spotify = SPOTIFY_SELECTED.swap(active_is_spotify, Ordering::AcqRel);
+            if prev_spotify != active_is_spotify {
+                wheel::request_redraw();
             }
         }
 
@@ -1182,6 +1194,10 @@ fn input_thread() {
     let mut prev_r3 = false;
     let mut prev_dpad_down = false;
     let mut prev_dpad_up = false;
+    let mut prev_rb_right = false;
+    let mut prev_rb_left = false;
+    let mut prev_rb_down = false;
+    let mut prev_rb_vol = false;
 
     loop {
         std::thread::sleep(Duration::from_millis(25));
@@ -1199,6 +1215,10 @@ fn input_thread() {
             prev_r3 = false;
             prev_dpad_down = false;
             prev_dpad_up = false;
+            prev_rb_right = false;
+            prev_rb_left = false;
+            prev_rb_down = false;
+            prev_rb_vol = false;
             continue;
         }
 
@@ -1233,6 +1253,9 @@ fn input_thread() {
         //   LT          -> Previous Track
         //   R3 (Click)  -> Cycle Volume (20% / 40% / 70% / 100%)
         //   X (Square)  -> Play / Pause
+        // Controller chords usable any time a custom station is tuned, hold RB (as in VI Music Overlay):
+        //   RB + D-Pad Right -> Next Track      RB + D-Pad Left -> Previous Track
+        //   RB + D-Pad Down  -> Play / Pause    RB + R3         -> Cycle Volume
         // (D-Pad Up / Down also still work if tapped while wheel stays open.)
         if let Some(get) = xinput {
             let mut connected = false;
@@ -1253,14 +1276,32 @@ fn input_thread() {
                     push_cmd(Cmd::RefreshWheelLabels);
                 }
 
-                if wheel::is_audio_menu_open() || dpad_left_held {
+                let rb_held = (btns & 0x0200) != 0;
+                let x_now = (btns & 0x4000) != 0;
+                let r3_now = (btns & 0x0080) != 0;
+                let dd_now = (btns & 0x0002) != 0;
+                let du_now = (btns & 0x0001) != 0;
+                let dr_now = (btns & 0x0008) != 0;
+
+                // RB chords (VI Music Overlay style) work any time a custom station is tuned, so the
+                // Radio Wheel does not have to be open. They are read first; while RB is held the
+                // wheel branch stays quiet so one press never fires twice.
+                let rb_combos_on = rb_held && SELECTED_STATION.load(Ordering::Acquire) != 0;
+                if rb_combos_on {
+                    if dr_now && !prev_rb_right { push_cmd(Cmd::NextTrack); }
+                    if dpad_left_held && !prev_rb_left { push_cmd(Cmd::PrevTrack); }
+                    if dd_now && !prev_rb_down { push_cmd(Cmd::TogglePlayPause); }
+                    if r3_now && !prev_rb_vol { push_cmd(Cmd::VolumeStep); }
+                }
+                prev_rb_right = dr_now;
+                prev_rb_left = dpad_left_held;
+                prev_rb_down = dd_now;
+                prev_rb_vol = r3_now;
+
+                if !rb_combos_on && (wheel::is_audio_menu_open() || dpad_left_held) {
                     // Trigger hysteresis (> 75 press, < 35 release) so quick RT/LT taps fire crisply!
                     let rt_now = if rt_held { rt_val >= 35 } else { rt_val > 75 };
                     let lt_now = if lt_held { lt_val >= 35 } else { lt_val > 75 };
-                    let x_now = (btns & 0x4000) != 0;
-                    let r3_now = (btns & 0x0080) != 0;
-                    let dd_now = (btns & 0x0002) != 0;
-                    let du_now = (btns & 0x0001) != 0;
 
                     if SELECTED_STATION.load(Ordering::Acquire) != 0 {
                         if rt_now && !rt_held { push_cmd(Cmd::NextTrack); }

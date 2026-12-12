@@ -128,7 +128,8 @@ function renderChip() {
 function renderPlay() {
   const p = $("btn-play");
   p.classList.toggle("running", !!S.running);
-  p.firstElementChild.textContent = S.running ? "Running" : "Play";
+  const isVodkaGui = S.launcher && S.launcher.family === "VODKA" && S.start && S.start.toLowerCase() === "vodka-launcher.exe";
+  p.firstElementChild.textContent = S.running ? "Running" : (isVodkaGui ? "Open VODKA" : "Play");
   p.disabled = !S.root || !S.start || S.running || busy;
 }
 
@@ -355,6 +356,12 @@ function renderInstall() {
       ls.className = "state ok";
       ubtn.hidden = true;
     }
+  } else if (S.launcher && S.launcher.family === "VODKA") {
+    ls.hidden = false;
+    const vv = S.launcher.version ? ` v${S.launcher.version}` : "";
+    ls.textContent = `VODKA${vv} detected — use VODKA Launcher for VODKA updates & launching (your BBC mods stay intact automatically).`;
+    ls.className = "state ok";
+    ubtn.hidden = true;
   } else {
     ls.hidden = true;
     ubtn.hidden = true;
@@ -363,20 +370,23 @@ function renderInstall() {
   const st = $("install-state");
   let btn = "Install";
   const blocked = S.launcher && !S.launcher.ok;
-  const modeLabel = S.install_mode === "universal" ? " (Universal DLL — survives LARP updates)" : "";
+  const isVodka = S.launcher && S.launcher.family === "VODKA";
+  const modeLabel = S.install_mode === "universal"
+    ? (isVodka ? " (Universal DLL — survives VODKA updates)" : " (Universal DLL — survives LARP updates)")
+    : "";
   if (!S.root) { st.textContent = "Pick your launcher folder first."; st.className = "state"; }
   else if (blocked && !S.installed) { st.textContent = S.launcher.message; st.className = "state bad"; }
   else if (S.legacy_compiled_exe) { st.textContent = "Older compiled-in modded larp.exe is still in bin\\ — click Install/Update (restores backup) or Install Stock LARP in Step 1 so Custom Radio loads."; st.className = "state warn"; btn = "Update"; }
   else if (S.installed && S.up_to_date) { st.textContent = `Installed: v${S.installed}${modeLabel}. You're all set.`; st.className = "state ok"; btn = "Reinstall"; }
   else if (S.installed === "mismatch") { st.textContent = "Installed mod exe does not match this LARP version. Update or install universal mod support."; st.className = "state warn"; btn = "Update"; }
   else if (S.installed) { st.textContent = `v${S.installed}${modeLabel} installed. v${S.catalog.version} is out.`; st.className = "state warn"; btn = "Update"; }
-  else if (S.backup) { st.textContent = "Not installed: the launcher exe in place is stock (or changed by a LARP update)."; st.className = "state warn"; }
+  else if (S.backup) { st.textContent = "Not installed: the launcher exe in place is stock (or changed by a launcher update)."; st.className = "state warn"; }
   else { st.textContent = "Not installed."; st.className = "state"; }
   $("step2").classList.toggle("done", !!S.installed);
   $("btn-install").textContent = btn;
   $("btn-install").disabled = !S.root || busy || S.running || blocked;
-  // Local .zip manual install link is only shown once a valid folder is picked.
-  $("btn-zip").hidden = !S.root || blocked;
+  // Local .zip manual install link is shown once a valid folder is picked (works offline / custom builds).
+  $("btn-zip").hidden = !S.root;
   $("btn-zip").disabled = !S.root || busy || S.running;
   const found = S.launcher && S.launcher.ok ? S.launcher.message + " " : "";
   $("btn-getlarp").hidden = !blocked;
@@ -385,7 +395,9 @@ function renderInstall() {
     : blocked
       ? ""
       : S.launcher && S.launcher.universal
-        ? "Leaves bin\\larp.exe untouched so future LARP updates keep your mods working."
+        ? (isVodka
+            ? "Leaves vodka.exe untouched so future VODKA updates keep your mods working."
+            : "Leaves bin\\larp.exe untouched so future LARP updates keep your mods working.")
         : "Original files are backed up in bbc-backup first so you can restore anytime.";
   $("install-hint").textContent = `${found}${baseDesc}`.trim();
   // Step 3/4
@@ -409,8 +421,8 @@ function blockedHelp() {
 }
 
 const SETTINGS_ROWS = [
-  { name: "Start the game with", help: "Which of your start files the Play button uses." },
-  { name: "Launcher folder", help: "The LARP folder you play from. Mod choices are saved in mods.ini there." },
+  { name: "Start the game with", help: "Which of your start files (or VODKA Launcher) the Play button uses." },
+  { name: "Launcher folder", help: "The LARP or VODKA folder you play from. Mod choices are saved in mods.ini there." },
   { name: "Updates", help: "Check for newer mod packages and newer upstream LARP releases from github.com/larpcity/larp." },
   { name: "About", help: "What this program does and doesn't do." },
 ];
@@ -790,8 +802,14 @@ async function restore() {
 async function play() {
   if (!S || $("btn-play").disabled) return;
   try {
+    const isVodkaGui = S.launcher && S.launcher.family === "VODKA" && S.start && S.start.toLowerCase() === "vodka-launcher.exe";
     S = await call("play");
-    banner("Starting", "The game opens in its own window.");
+    banner(
+      "Starting",
+      isVodkaGui
+        ? "VODKA Launcher opened — click Play inside VODKA Launcher with your BBC mods active."
+        : "The game opens in its own window."
+    );
   } catch { /* toast shown */ }
   render();
 }

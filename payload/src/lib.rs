@@ -6,6 +6,7 @@
 //! recompiling or replacing `larp.exe`.
 
 pub(crate) mod larp_loader;
+mod self_bootstrap;
 
 use std::ffi::{CStr, c_char};
 use std::fs::OpenOptions;

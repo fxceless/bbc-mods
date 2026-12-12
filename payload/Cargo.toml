@@ -1,6 +1,6 @@
 [package]
 name = "bbc-mods-dll"
-version = "0.7.9"
+version = "0.7.10"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Universal standalone DLL bundle of released BBC mods (Mod Settings, Undress/Character Swap/Wardrobe, Classic Mode, First Person, VISF WIP)"
@@ -20,6 +20,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_Debug",
+    "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Threading",
 ] }

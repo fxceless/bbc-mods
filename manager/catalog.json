@@ -1,6 +1,6 @@
 {
-  "version": "0.7.9",
-  "base": "LarpCity (Universal)",
+  "version": "0.7.10",
+  "base": "LARP & VODKA (Universal)",
   "package": null,
   "previous": [],
   "mods": [
@@ -16,10 +16,10 @@
     {
       "id": "custom-radio",
       "name": "Custom Radio & Free Spotify",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "tag": "AUDIO",
       "always_on": false,
-      "description": "Adds native Spotify, YouTube, and Local Music stations straight into GTA 6's Radio Wheel with custom icons, live song info, stock-matched car volume, and automatic ducking during phone calls and cutscenes. Works with Free Spotify (open.spotify.com or Desktop), YouTube playlists/videos, and local MP3/WAV/FLAC/M4A folders. Hold D-pad Left on the Radio Wheel: LT/RT Skip, R3 Volume, X Pause.",
+      "description": "Adds native Spotify, YouTube, and Local Music stations straight into GTA 6's Radio Wheel with custom icons (and live Spotify album art with a corner Spotify badge while Spotify is tuned), live song info, stock-matched car volume, and automatic ducking during phone calls and cutscenes. Works with Free Spotify (open.spotify.com or Desktop), YouTube playlists/videos, and local MP3/WAV/FLAC/M4A folders. Radio Wheel: LT/RT Skip, R3 Volume, X Pause — or anytime with RB + D-Pad Right/Left/Down/R3.",
       "switches": [
         {
           "key": "custom_radio.on",
@@ -57,7 +57,7 @@
     {
       "id": "classic-mode",
       "name": "Classic Mode",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "tag": "GAMEPLAY",
       "always_on": false,
       "description": "Play it the old-school way. Guns work everywhere, steal any car (including neighborhood and locked cars) using vanilla GTA 6 break-in/minigame mechanics with full police alerts, nobody is protected by the story, your choices don't cost reputation, and you can reset bad Lucia/general reputation & relationship back to positive/max live in Pause Menu > Mod Settings > Classic Mode.",
@@ -119,7 +119,7 @@
     {
       "id": "intimacy",
       "name": "VISF — VI Sex Framework (WIP)",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "tag": "WIP",
       "always_on": false,
       "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 (standalone repo: github.com/fxceless/VISF). Currently features Mandy (Pipework sink mission branch + native Contacts & WhatUp! Bootycall with car pickup or crib walk-up, native CPedGroup companion AI, and 19 paired positions across 2 included .panim packs, with breast/booty physics, facial expressions, native voice audio, and orbit/POV camera). More partners, scenes, and options will be added in future updates. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. MANDY BODY SETUP: VISF automatically equips Mandy's skin-tone-matched vagina and nipples at runtime; click Apply Mandy Areola Patch below to add her matching rosy-tan chest areolas.",

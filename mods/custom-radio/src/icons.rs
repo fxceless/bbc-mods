@@ -169,10 +169,23 @@ unsafe extern "win64" fn hook_load_tiled_image(
         let tex_mgr = sdk::read::<usize>(image_creator + 0x18).unwrap_or(0);
         if tex_mgr > 0x10000 {
             let a = atlas();
-            let (pixels, tag) = match tiled_id {
-                YOUTUBE_ICON_ID => (&a.youtube, "YouTube"),
-                SPOTIFY_ICON_ID => (&a.spotify, "Spotify"),
-                _ => (&a.custom, "CustomRadio"),
+            // While the Spotify station is tuned, show the playing track's album cover (with a
+            // small green Spotify corner badge so the slot stays recognizable). When any other
+            // station is tuned—or before art arrives—show the drawn green Spotify logo.
+            let art = if tiled_id == SPOTIFY_ICON_ID && crate::radio::is_spotify_selected() {
+                crate::spotify_smtc::album_art_128()
+            } else {
+                None
+            };
+            let (pixels, tag): (&[u8], &str) = match tiled_id {
+                YOUTUBE_ICON_ID => (&a.youtube[..], "YouTube"),
+                SPOTIFY_ICON_ID => match art.as_deref() {
+                    Some(pixels) if pixels.len() == (ICON_SIZE * ICON_SIZE * 4) as usize => {
+                        (pixels, "Spotify album art")
+                    }
+                    _ => (&a.spotify[..], "Spotify"),
+                },
+                _ => (&a.custom[..], "CustomRadio"),
             };
             let img = unsafe { create_scaleform_raw_image(tex_mgr, pixels) };
             if img != 0 {
@@ -440,6 +453,100 @@ pub fn render_custom_icon(size: u32) -> Vec<u8> {
     })
 }
 
+/// Composites a decoded `size x size` straight-RGBA album cover into a Scaleform-ready wheel icon:
+/// - Anti-aliased rounded square with subtle outer drop shadow (matching GTA 6 wheel icon weight)
+/// - Crisp miniature green Spotify badge with 3 curved waves in the bottom-right corner so the
+///   Spotify station stays immediately recognizable on the wheel.
+pub fn compose_spotify_art_icon(src_rgba: &[u8], size: u32) -> Vec<u8> {
+    let n = size as usize;
+    if src_rgba.len() != n * n * 4 || size == 0 {
+        return render_spotify_icon(size);
+    }
+    let sample_art = |nx: f32, ny: f32| -> [f32; 4] {
+        // Map [-0.86, +0.86] cleanly across [0, n-1] with bilinear interpolation.
+        let u = ((nx + 0.86) / 1.72).clamp(0.0, 1.0) * ((n - 1) as f32);
+        let v = ((ny + 0.86) / 1.72).clamp(0.0, 1.0) * ((n - 1) as f32);
+        let x0 = (u.floor() as usize).min(n - 1);
+        let y0 = (v.floor() as usize).min(n - 1);
+        let x1 = (x0 + 1).min(n - 1);
+        let y1 = (y0 + 1).min(n - 1);
+        let fx = u - (x0 as f32);
+        let fy = v - (y0 as f32);
+        let get = |x: usize, y: usize| -> [f32; 4] {
+            let i = (y * n + x) * 4;
+            [
+                src_rgba[i] as f32 / 255.0,
+                src_rgba[i + 1] as f32 / 255.0,
+                src_rgba[i + 2] as f32 / 255.0,
+                src_rgba[i + 3] as f32 / 255.0,
+            ]
+        };
+        let c00 = get(x0, y0);
+        let c10 = get(x1, y0);
+        let c01 = get(x0, y1);
+        let c11 = get(x1, y1);
+        let mut out = [0.0f32; 4];
+        for k in 0..4 {
+            let top = c00[k] * (1.0 - fx) + c10[k] * fx;
+            let bot = c01[k] * (1.0 - fx) + c11[k] * fx;
+            out[k] = top * (1.0 - fy) + bot * fy;
+        }
+        out
+    };
+
+    let angle: f32 = -0.15;
+    let cos_a = angle.cos();
+    let sin_a = angle.sin();
+    let badge_cx = 0.54_f32;
+    let badge_cy = 0.54_f32;
+    let badge_r = 0.30_f32;
+    let badge_ring = 0.34_f32;
+
+    rasterize_msaa(size, |x, y| {
+        // Bottom-right Spotify corner badge takes priority so it stands out cleanly over any cover.
+        let bx = x - badge_cx;
+        let by = y - badge_cy;
+        let br = bx.hypot(by);
+        if br <= badge_r {
+            let sx = (bx / badge_r) * 0.84;
+            let sy = (by / badge_r) * 0.84;
+            let rx = sx * cos_a - sy * sin_a;
+            let ry = sx * sin_a + sy * cos_a;
+            let mid = -std::f32::consts::FRAC_PI_2;
+            let d_top = sd_arc(rx, ry, 0.0, 1.28, 1.56, mid - 0.37, mid + 0.37, 0.088);
+            let d_mid = sd_arc(rx, ry, 0.0, 1.28, 1.26, mid - 0.34, mid + 0.34, 0.078);
+            let d_bot = sd_arc(rx, ry, 0.0, 1.28, 0.98, mid - 0.30, mid + 0.30, 0.068);
+            if d_top <= 0.0 || d_mid <= 0.0 || d_bot <= 0.0 {
+                return [0.07, 0.08, 0.07, 1.0];
+            }
+            let t = (br / badge_r).clamp(0.0, 1.0);
+            return [0.125 - 0.025 * t, 0.76 - 0.06 * t, 0.35 - 0.04 * t, 1.0];
+        }
+        if br <= badge_ring {
+            return [0.07, 0.08, 0.07, 1.0];
+        }
+
+        let d_card = sd_rounded_box(x, y, 0.86, 0.86, 0.16);
+        let d_shadow = sd_rounded_box(x, y - 0.03, 0.89, 0.89, 0.18);
+        if d_card <= 0.0 {
+            let c = sample_art(x, y);
+            let a = c[3].clamp(0.0, 1.0);
+            let bg = 0.08;
+            [
+                c[0] * a + bg * (1.0 - a),
+                c[1] * a + bg * (1.0 - a),
+                c[2] * a + bg * (1.0 - a),
+                1.0,
+            ]
+        } else if d_shadow <= 0.0 {
+            let fade = (-d_shadow / 0.05).clamp(0.0, 1.0);
+            [0.0, 0.0, 0.0, 0.35 * fade]
+        } else {
+            [0.0, 0.0, 0.0, 0.0]
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,5 +596,27 @@ mod tests {
             .filter(|p| p[3] == 255 && p[0] > 240 && p[1] > 240 && p[2] > 240)
             .count();
         assert!(white_px > 900 && white_px < 4000, "white_px={white_px}");
+    }
+
+    #[test]
+    fn composed_spotify_art_icon_preserves_cover_and_adds_green_badge() {
+        let mut src = vec![0u8; (ICON_SIZE * ICON_SIZE * 4) as usize];
+        for p in src.chunks_exact_mut(4) {
+            p.copy_from_slice(&[220, 40, 40, 255]);
+        }
+        let buf = compose_spotify_art_icon(&src, ICON_SIZE);
+        assert_eq!(buf.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
+        // Outer corner is transparent (rounded card).
+        assert_eq!(px(&buf, ICON_SIZE, 2, 2)[3], 0);
+        // Center preserves the red album cover.
+        let center = px(&buf, ICON_SIZE, 64, 64);
+        assert!(center[0] > 200 && center[1] < 60 && center[3] == 255, "center={center:?}");
+        // Bottom-right corner has the green Spotify badge (~px 99, 99).
+        let badge_green = (84..114)
+            .flat_map(|y| (84..114).map(move |x| (x, y)))
+            .map(|(x, y)| px(&buf, ICON_SIZE, x, y))
+            .filter(|p| p[3] == 255 && p[1] > 160 && p[0] < 60)
+            .count();
+        assert!(badge_green > 120, "badge_green={badge_green}");
     }
 }

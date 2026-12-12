@@ -25,12 +25,23 @@ use std::sync::Mutex;
 
 static LOG: Mutex<()> = Mutex::new(());
 
-/// `logs/character-swap.log` in the launcher's folder (the folder above `bin`), capped at 4 MB.
+/// `logs/character-swap.log` in the launcher's root folder (parent of `bin\` for LARP, or exe dir for flat VODKA), capped at 4 MB.
 pub(crate) fn log(line: &str) {
-    let Some(path) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.join("logs").join("character-swap.log")))
+    let Some(path) = std::env::current_exe().ok().and_then(|e| {
+        let dir = e.parent()?;
+        let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+            dir.parent().unwrap_or(dir)
+        } else {
+            dir
+        };
+        Some(root.join("logs").join("character-swap.log"))
+    })
     else {
         return;
     };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     let _held = LOG.lock().unwrap_or_else(|e| e.into_inner());
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 4 * 1024 * 1024) {
         let _ = std::fs::remove_file(&path);

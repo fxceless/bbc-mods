@@ -1,6 +1,6 @@
 [package]
 name = "custom-radio-plugin"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Standalone Custom Radio & Dual-Mode Spotify plugin DLL for GTA 6 (LARP universal loader)"
@@ -15,7 +15,9 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 windows = { version = "0.62.2", features = [
     "Foundation",
     "Media_Control",
+    "Storage_Streams",
     "Win32_Foundation",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",
     "Win32_Networking_WinHttp",

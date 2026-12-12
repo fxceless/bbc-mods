@@ -131,10 +131,16 @@ const HEAD: &str = "\
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
 ";
 
-/// `character-swap.ini` beside `mods.ini` (the folder above the launcher's `bin`).
+/// `character-swap.ini` beside `mods.ini` (launcher root: parent of `bin\` for LARP, or exe dir for flat VODKA).
 pub fn file() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.parent()?.join("character-swap.ini"))
+    let dir = exe.parent()?;
+    let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+        dir.parent().unwrap_or(dir)
+    } else {
+        dir
+    };
+    Some(root.join("character-swap.ini"))
 }
 
 fn text_now() -> String {

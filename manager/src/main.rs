@@ -242,7 +242,7 @@ struct Layout {
 
 impl Layout {
     fn ini(&self) -> PathBuf {
-        self.dir.parent().unwrap_or(&self.dir).join("mods.ini")
+        self.home.join("mods.ini")
     }
     fn loader_dll(&self) -> PathBuf {
         self.dir.join(LOADER_DLL)
@@ -253,6 +253,8 @@ impl Layout {
 }
 
 const CNF_EXE: &str = concat!("vic", "tory.exe");
+const VODKA_EXE: &str = "vodka.exe";
+const VODKA_LAUNCHER_EXE: &str = "vodka-launcher.exe";
 
 fn launcher_exe_in(dir: &Path) -> Option<PathBuf> {
     let exes: Vec<PathBuf> = fs::read_dir(dir)
@@ -263,8 +265,21 @@ fn launcher_exe_in(dir: &Path) -> Option<PathBuf> {
         .collect();
     let named = |n: &str| exes.iter().find(|p| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n))).cloned();
     named("larp.exe")
+        .or_else(|| named(VODKA_EXE))
         .or_else(|| named(CNF_EXE))
-        .or_else(|| exes.iter().max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0)).cloned())
+        .or_else(|| {
+            exes.iter()
+                .filter(|p| {
+                    p.file_name().is_none_or(|f| {
+                        let low = f.to_string_lossy().to_ascii_lowercase();
+                        low != VODKA_LAUNCHER_EXE
+                            && low != "bbc-mod-manager.exe"
+                            && !low.starts_with("uninst")
+                    })
+                })
+                .max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0))
+                .cloned()
+        })
 }
 
 fn find_layout(home: &Path) -> Option<Layout> {
@@ -272,9 +287,36 @@ fn find_layout(home: &Path) -> Option<Layout> {
     if let Some(exe) = launcher_exe_in(&bin) {
         return Some(Layout { home: home.to_path_buf(), dir: bin, exe });
     }
+    let vodka = home.join(VODKA_EXE);
+    if vodka.is_file() {
+        return Some(Layout { home: home.to_path_buf(), dir: home.to_path_buf(), exe: vodka });
+    }
     if home.join("shader-replace").is_dir() {
         let exe = launcher_exe_in(home)?;
         return Some(Layout { home: home.to_path_buf(), dir: home.to_path_buf(), exe });
+    }
+    None
+}
+
+fn is_vodka_layout(layout: &Layout) -> bool {
+    layout.exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(VODKA_EXE))
+}
+
+fn vodka_version(layout: &Layout) -> Option<(u32, u32, u32)> {
+    let text = fs::read_to_string(layout.home.join("CHANGELOG.md")).ok()?;
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("## ") {
+            let token = rest
+                .trim_start()
+                .trim_start_matches('[')
+                .split(|c: char| c.is_whitespace() || c == ']' || c == '-')
+                .next()
+                .unwrap_or("");
+            if let Some(v) = parse_version(token) {
+                return Some(v);
+            }
+        }
     }
     None
 }
@@ -293,7 +335,7 @@ fn normalise_root(picked: &Path) -> Result<PathBuf, String> {
     if find_layout(&p).is_some() {
         Ok(p)
     } else {
-        Err("That does not look like a LARP folder. Pick the folder you play from (with a \"bin\" folder holding larp.exe).".into())
+        Err("That does not look like a LARP or VODKA folder. Pick the folder you play from (with \"bin\\larp.exe\" or \"vodka.exe\").".into())
     }
 }
 
@@ -318,6 +360,11 @@ fn start_scripts(root: &Path) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default();
+    if root.join(VODKA_LAUNCHER_EXE).is_file() && !v.iter().any(|n| n.eq_ignore_ascii_case(VODKA_LAUNCHER_EXE)) {
+        v.push(VODKA_LAUNCHER_EXE.to_owned());
+    } else if v.is_empty() && root.join(VODKA_EXE).is_file() {
+        v.push(VODKA_EXE.to_owned());
+    }
     v.sort_by_key(|n| n.to_ascii_lowercase());
     v
 }
@@ -389,6 +436,36 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
     let shown = version.map(|(a, b, c)| format!("{a}.{b}.{c}"));
     let exe_name = layout.exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let has_universal = cat.universal.is_some();
+
+    if is_vodka_layout(layout) {
+        let v_shown = vodka_version(layout).map(|(a, b, c)| format!("{a}.{b}.{c}"));
+        let label = match &v_shown {
+            Some(v) => format!("VODKA v{v}"),
+            None => "VODKA".into(),
+        };
+        if has_universal {
+            return LauncherCheck {
+                family: "VODKA".into(),
+                version: v_shown,
+                amd: false,
+                ok: true,
+                universal: true,
+                message: format!(
+                    "{label} found: universal mod support adds xinput1_4.dll + bbc_mods.dll without touching vodka.exe, works with VODKA Launcher, and stays intact across VODKA updates."
+                ),
+            };
+        }
+        return LauncherCheck {
+            family: "VODKA".into(),
+            version: v_shown,
+            amd: false,
+            ok: false,
+            universal: false,
+            message: format!(
+                "{label} found: legacy launcher builds do not support VODKA — refresh online or install a universal DLL mod zip (.zip button below)."
+            ),
+        };
+    }
 
     let other_family = !has_universal
         && !is_bbc_cnf
@@ -852,6 +929,9 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
 }
 
 fn larp_update_for(layout: &Layout, rel: &LarpRelease) -> Option<LarpUpdateInfo> {
+    if is_vodka_layout(layout) {
+        return None;
+    }
     let line = build_line(layout);
     let cur = larp_version(&line)?;
     let lat = parse_version(&rel.version)?;
@@ -882,16 +962,31 @@ fn read_game_dir_txt(layout: &Layout) -> Option<PathBuf> {
     None
 }
 
+fn read_vodka_game_dir(layout: &Layout) -> Option<PathBuf> {
+    let raw = fs::read_to_string(layout.home.join("launcher-config.json")).ok()?;
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    let gd = val.get("gameDir").and_then(|v| v.as_str())?.trim();
+    if gd.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(gd);
+    mandy_areola_patcher::resolve_ttpf(&p).is_file().then_some(p)
+}
+
 fn resolve_game_dir(config: &Config, layout: Option<&Layout>) -> Option<PathBuf> {
     if let Some(p) = config.game_dir.as_ref()
         && mandy_areola_patcher::resolve_ttpf(p).is_file()
     {
         return Some(p.clone());
     }
-    if let Some(l) = layout
-        && let Some(p) = read_game_dir_txt(l)
-    {
-        return Some(p);
+    if let Some(l) = layout {
+        if let Some(p) = read_game_dir_txt(l) {
+            return Some(p);
+        }
+        if let Some(p) = read_vodka_game_dir(l) {
+            return Some(p);
+        }
     }
     config.game_dir.clone()
 }
@@ -968,14 +1063,23 @@ fn status(app: &App) -> Status {
     let exe_name = exe.as_ref().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned());
     let running = exe_name.as_deref().is_some_and(process_running);
     let scripts = layout.as_ref().map(scripts_of).unwrap_or_default();
+    let is_vodka = layout.as_ref().is_some_and(is_vodka_layout);
     let start = config
         .start
         .as_ref()
         .filter(|p| p.is_file())
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned())
+        .or_else(|| {
+            if is_vodka {
+                scripts.iter().find(|n| n.eq_ignore_ascii_case(VODKA_LAUNCHER_EXE)).cloned()
+            } else {
+                None
+            }
+        })
         .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case("start.cmd")).cloned())
         .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case("series-x.cmd")).cloned())
+        .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case(VODKA_LAUNCHER_EXE)).cloned())
         .or_else(|| scripts.first().cloned());
     let larp_update = layout.as_ref().and_then(|l| larp_rel.as_ref().and_then(|r| larp_update_for(l, r)));
     let has_backup = root.as_ref().is_some_and(|r| r.join(BACKUP_DIR).join(BACKUP_LIST).is_file())
@@ -2333,17 +2437,24 @@ async fn play(app: State<'_, App>) -> Result<Status, String> {
     let root = layout.home.clone();
     refuse_if_running(&app).map_err(|_| "The game is already running.".to_owned())?;
     let s = status(&app);
-    let name = s.start.ok_or("No start file (.cmd or .bat) found in your launcher folder: pick one in Settings.")?;
+    let name = s.start.ok_or("No start file (.cmd, .bat, or vodka-launcher.exe) found in your launcher folder: pick one in Settings.")?;
     let script = script_path(&layout, &name);
-    use std::os::windows::process::CommandExt;
-    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    // Audit Bug #10 fix: invoke via `cmd.exe /C` so paths with spaces / special chars always run cleanly.
-    std::process::Command::new("cmd.exe")
-        .args(["/C", &script.to_string_lossy()])
-        .current_dir(script.parent().unwrap_or(&root))
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .map_err(|e| format!("Could not start {name}: {e}"))?;
+    if script.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
+        std::process::Command::new(&script)
+            .current_dir(script.parent().unwrap_or(&root))
+            .spawn()
+            .map_err(|e| format!("Could not start {name}: {e}"))?;
+    } else {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        // Audit Bug #10 fix: invoke via `cmd.exe /C` so paths with spaces / special chars always run cleanly.
+        std::process::Command::new("cmd.exe")
+            .args(["/C", &script.to_string_lossy()])
+            .current_dir(script.parent().unwrap_or(&root))
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .spawn()
+            .map_err(|e| format!("Could not start {name}: {e}"))?;
+    }
     Ok(status(&app))
 }
 
@@ -3068,6 +3179,73 @@ mod tests {
         assert!(up2, "expected present packs to mark install as up-to-date");
         assert_eq!(ver2.as_deref(), Some(cat.version.as_str()));
 
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn vodka_flat_layout_detects_installs_switches_game_dir_and_restores_cleanly() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-vodka-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let game = dir.join("fake-game");
+        fs::create_dir_all(game.join("data").join("ttdb").join("peds")).unwrap();
+        fs::write(game.join("data").join("ttdb").join("peds").join("ttdb_peds_1_3.ttpf"), b"TTPF").unwrap();
+        fs::create_dir_all(dir.join("shader-replace")).unwrap();
+        fs::write(dir.join("vodka.exe"), b"VODKA_CORE").unwrap();
+        // Make vodka-launcher.exe larger to verify launcher_exe_in explicitly prefers vodka.exe!
+        fs::write(dir.join("vodka-launcher.exe"), vec![0u8; 4096]).unwrap();
+        fs::write(dir.join("CHANGELOG.md"), "# Changelog\n\n## 0.6.3 - First menu input and reflections\n").unwrap();
+        fs::write(
+            dir.join("launcher-config.json"),
+            serde_json::json!({ "gameDir": game.display().to_string() }).to_string(),
+        )
+        .unwrap();
+
+        let l = find_layout(&dir).expect("vodka layout detected");
+        assert_eq!(l.home, dir);
+        assert_eq!(l.dir, dir);
+        assert_eq!(l.exe, dir.join("vodka.exe"));
+        assert!(is_vodka_layout(&l));
+        assert_eq!(l.ini(), dir.join("mods.ini"), "flat layout mods.ini must stay inside vodka root");
+        assert!(scripts_of(&l).iter().any(|s| s.eq_ignore_ascii_case("vodka-launcher.exe")));
+        assert_eq!(resolve_game_dir(&Config::default(), Some(&l)), Some(game.clone()));
+
+        let fake_rel = LarpRelease {
+            tag: "v1.9.9".into(),
+            version: "1.9.9".into(),
+            html_url: "https://example.invalid".into(),
+            nvidia_asset: None,
+            amd_asset: None,
+        };
+        assert!(larp_update_for(&l, &fake_rel).is_none(), "never offer LARP updates on VODKA layout");
+
+        let mut cat = built_in_catalog();
+        cat.universal = Some(UniversalPackage {
+            file: "bbc-mods-universal-0.7.10.zip".into(),
+            sha256: "a".into(),
+            size: 1,
+            loader_sha256: "b".into(),
+            payload_sha256: "c".into(),
+            plugins: BTreeMap::new(),
+            previous: vec![],
+        });
+        let c = check_launcher(&l, &cat);
+        assert!(c.ok && c.universal && c.family == "VODKA" && c.version.as_deref() == Some("0.6.3"), "{c:?}");
+
+        let none = |_: &str, _: u64, _: u64| {};
+        install_zip(&none, &l, &cat, &make_universal_zip(&dir, "univ.zip", b"PAYLOAD_VODKA")).unwrap();
+        assert_eq!(fs::read(dir.join("vodka.exe")).unwrap(), b"VODKA_CORE");
+        assert_eq!(fs::read(dir.join("xinput1_4.dll")).unwrap(), b"LOADER");
+        assert_eq!(fs::read(dir.join("bbc_mods.dll")).unwrap(), b"PAYLOAD_VODKA");
+        assert_eq!(fs::read(dir.join("mods").join("custom_radio.dll")).unwrap(), b"CUSTOM_RADIO_PLUGIN");
+
+        write_switch(&l.ini(), "Classic Mode", "classic_mode.free_combat", true).unwrap();
+        assert_eq!(read_switches(&l.ini()).get("classic_mode.free_combat"), Some(&true));
+
+        restore_backup(&l).unwrap();
+        assert_eq!(fs::read(dir.join("vodka.exe")).unwrap(), b"VODKA_CORE");
+        assert!(!dir.join("xinput1_4.dll").exists());
+        assert!(!dir.join("bbc_mods.dll").exists());
+        assert!(!dir.join("mods").join("custom_radio.dll").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

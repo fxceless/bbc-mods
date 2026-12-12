@@ -112,7 +112,14 @@ pub fn larp_root_dir() -> PathBuf {
     }
     std::env::current_exe()
         .ok()
-        .and_then(|e| e.parent()?.parent().map(Path::to_path_buf))
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .map(|d| {
+            if d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+                d.parent().map(Path::to_path_buf).unwrap_or(d)
+            } else {
+                d
+            }
+        })
         .unwrap_or_else(|| PathBuf::from("."))
 }
 

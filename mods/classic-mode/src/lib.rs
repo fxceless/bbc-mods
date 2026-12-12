@@ -3849,7 +3849,7 @@ extern "C" fn hook_lock_on_score(targeting: usize, target: usize, flags_ptr: usi
 
 /// The Classic Mode switches & actions in Pause Menu > Mod Settings (choices kept in mods.ini).
 fn register_switches() {
-    use bbc_mods::switches::{Choice, Switch, register, register_choice};
+    use bbc_mods::switches::{Switch, register};
     let group = "Classic Mode";
     register(Switch {
         group,
@@ -3909,35 +3909,6 @@ fn register_switches() {
                 let _ = reset_relationship_and_reputation_to_max();
             } else {
                 KARMA_RESET_APPLIED.store(false, Ordering::Release);
-            }
-        },
-    });
-    register_choice(Choice {
-        group,
-        key: "classic_mode.reset_karma",
-        label: "Reset relationship & karma",
-        help: "Press Left/Right to max Jason & Lucia's relationship (100/100) and reset all reputation/temperament stats to positive max.",
-        values: || {
-            let base = BASE.load(Ordering::Acquire);
-            let status = if base != 0 {
-                if let Some((_, score)) = unsafe { current_rel_score(base) } {
-                    if KARMA_RESET_APPLIED.load(Ordering::Acquire) {
-                        format!("Maxed (Rel {score}/100)")
-                    } else {
-                        format!("Rel {score}/100 (Ready)")
-                    }
-                } else {
-                    "Ready".to_string()
-                }
-            } else {
-                "Ready".to_string()
-            };
-            vec![status, "Apply Positive / Max Now".to_string()]
-        },
-        get: || 0,
-        set: |idx| {
-            if idx == 1 {
-                let _ = reset_relationship_and_reputation_to_max();
             }
         },
     });

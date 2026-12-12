@@ -40,6 +40,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Interface, PWSTR};
 use windows_future::{AsyncStatus, IAsyncOperation};
 
+use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory2, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeMedianCut,
+    WICDecodeMetadataCacheOnLoad,
+};
+use windows::Win32::UI::Shell::SHCreateMemStream;
+
 use crate::audio::NowPlaying;
 
 static SAVED_ORIG_VOL: Mutex<Option<(String, f32)>> = Mutex::new(None);
@@ -583,6 +591,207 @@ fn fallback_send_transport(want_play: Option<bool>, skip_next: Option<bool>) -> 
     false
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Album art for the radio wheel icon
+
+/// Album art of the current track, already scaled to the wheel icon size (128x128 straight RGBA).
+static ALBUM_ART: Mutex<Option<(String, Vec<u8>)>> = Mutex::new(None);
+/// Track key of the artwork being fetched right now, so one track is never fetched twice.
+static ART_PENDING: Mutex<String> = Mutex::new(String::new());
+
+/// Pixels for the wheel icon: the current track's album art, or None while it is not ready.
+pub fn album_art_128() -> Option<Vec<u8>> {
+    ALBUM_ART
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|(_, pixels)| pixels.clone())
+}
+
+/// Track key of the album art held in [`ALBUM_ART`], so the same cover is not fetched twice.
+pub fn album_art_key() -> Option<String> {
+    ALBUM_ART
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|(key, _)| key.clone())
+}
+
+fn clear_pending_if_matching(key: &str) {
+    let mut pending = ART_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    if pending.as_str() == key {
+        pending.clear();
+    }
+}
+
+/// Fetches the album art in the background when the track changed, then asks for a wheel redraw.
+fn request_album_art(
+    props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
+    key: &str,
+) {
+    if album_art_key().as_deref() == Some(key) {
+        return;
+    }
+    {
+        let mut pending = ART_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.as_str() == key {
+            return;
+        }
+        *pending = key.to_string();
+    }
+    let Ok(thumb) = props.Thumbnail() else {
+        tracing::info!("custom-radio: no album art offered for [{key}]");
+        // Drop stale cover from a previous song, and clear ART_PENDING so a late-arriving
+        // SMTC thumbnail for this track will be picked up on the next poll.
+        let cleared_stale = {
+            let mut g = ALBUM_ART.lock().unwrap_or_else(|e| e.into_inner());
+            if g.as_ref().is_some_and(|(k, px)| k != key && !px.is_empty()) {
+                *g = None;
+                true
+            } else {
+                false
+            }
+        };
+        if cleared_stale {
+            crate::wheel::request_redraw();
+        }
+        clear_pending_if_matching(key);
+        return;
+    };
+    // The WinRT thumbnail reference is not Send, so its bytes are read here and only the bytes
+    // go to the decode thread.
+    let Some(bytes) = read_thumbnail_bytes(&thumb) else {
+        tracing::info!("custom-radio: album art could not be read for [{key}]");
+        clear_pending_if_matching(key);
+        return;
+    };
+    let key_owned = key.to_string();
+    let spawn_res = std::thread::Builder::new()
+        .name("custom-radio-art".into())
+        .spawn(move || {
+            let decoded = decode_image_rgba(&bytes, 128);
+            // Ignore result if a newer track has already superseded this fetch.
+            let still_current = {
+                let pending = ART_PENDING.lock().unwrap_or_else(|e| e.into_inner());
+                pending.as_str() == key_owned
+            };
+            if still_current {
+                match decoded {
+                    Some(pixels) if looks_like_real_cover(&pixels) => {
+                        let framed = crate::icons::compose_spotify_art_icon(&pixels, crate::icons::ICON_SIZE);
+                        *ALBUM_ART.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some((key_owned.clone(), framed));
+                        tracing::info!("custom-radio: album art ready for [{key_owned}]");
+                        crate::wheel::request_redraw();
+                    }
+                    Some(_) => {
+                        // Spotify sends its own flat monochrome mark instead of a cover for some
+                        // tracks; keep the drawn logo rather than showing a grey placeholder square.
+                        tracing::info!("custom-radio: no real cover for [{key_owned}], keeping the logo");
+                        *ALBUM_ART.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some((key_owned.clone(), Vec::new()));
+                        crate::wheel::request_redraw();
+                    }
+                    None => tracing::info!("custom-radio: album art could not be decoded for [{key_owned}]"),
+                }
+                clear_pending_if_matching(&key_owned);
+            }
+        });
+    if spawn_res.is_err() {
+        clear_pending_if_matching(key);
+    }
+}
+
+/// Reads the raw bytes (JPEG or PNG) of a media session thumbnail.
+fn read_thumbnail_bytes(thumb: &IRandomAccessStreamReference) -> Option<Vec<u8>> {
+    let stream = await_op(thumb.OpenReadAsync().ok()?, Duration::from_millis(1500))?;
+    let len = stream.Size().ok()? as usize;
+    if len == 0 || len > 16 * 1024 * 1024 {
+        return None;
+    }
+    let reader = DataReader::CreateDataReader(&stream).ok()?;
+    await_op(reader.LoadAsync(len as u32).ok()?, Duration::from_millis(2000))?;
+    let mut buf = vec![0u8; len];
+    reader.ReadBytes(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// Decodes any Windows image format (JPEG, PNG, ...) to `size` x `size` straight RGBA8 with WIC.
+/// (`GUID_WICPixelFormat32bppRGBA` outputs straight non-premultiplied RGBA directly.)
+fn decode_image_rgba(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
+    ensure_mta();
+    // SAFETY: WIC works on the byte buffer we own; every COM object is released when it drops.
+    unsafe {
+        let stream = SHCreateMemStream(Some(bytes))?;
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory2, None, CLSCTX_ALL).ok()?;
+        let decoder = factory
+            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnLoad)
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let scaler = factory.CreateBitmapScaler().ok()?;
+        scaler
+            .Initialize(&frame, size, size, WICBitmapInterpolationModeFant)
+            .ok()?;
+        let converter = factory.CreateFormatConverter().ok()?;
+        converter
+            .Initialize(
+                &scaler,
+                &GUID_WICPixelFormat32bppRGBA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeMedianCut,
+            )
+            .ok()?;
+        let mut pixels = vec![0u8; (size * size * 4) as usize];
+        converter
+            .CopyPixels(std::ptr::null(), size * 4, &mut pixels)
+            .ok()?;
+        Some(pixels)
+    }
+}
+
+/// True for a real album cover (either coloured or rich grayscale/B&W artwork).
+/// Rejects empty images and Spotify's plain monochrome placeholder mark (transparent white glyph
+/// or flat 2-tone dark-grey square with a music note).
+fn looks_like_real_cover(pixels: &[u8]) -> bool {
+    let total = pixels.len() / 4;
+    if total == 0 {
+        return false;
+    }
+    let mut opaque = 0usize;
+    let mut coloured = 0usize;
+    let mut luma_bins = [0usize; 32];
+    for px in pixels.chunks_exact(4) {
+        if px[3] < 32 {
+            continue;
+        }
+        opaque += 1;
+        let max = px[0].max(px[1]).max(px[2]);
+        let min = px[0].min(px[1]).min(px[2]);
+        if max - min > 24 {
+            coloured += 1;
+        }
+        let luma = (77u32 * u32::from(px[0]) + 150 * u32::from(px[1]) + 29 * u32::from(px[2])) >> 8;
+        luma_bins[(luma as usize) >> 3] += 1;
+    }
+    if opaque == 0 {
+        return false;
+    }
+    if coloured * 100 >= opaque * 2 {
+        return true;
+    }
+    // Grayscale/B&W artwork: must be a mostly opaque square (not a transparent white glyph)
+    // with tonal variety across multiple luminance bands (not a flat 2-tone placeholder).
+    if opaque * 100 < total * 80 {
+        return false;
+    }
+    let min_bin_pixels = (opaque / 200).max(16);
+    let active_bins = luma_bins.iter().filter(|&&count| count >= min_bin_pixels).count();
+    active_bins >= 8
+}
+
 /// Reads current Spotify (Desktop or Web Player) track metadata & playback timeline.
 /// Tries SMTC (bounded 1.2s timeout), then seamlessly falls back to direct WASAPI + 50ms window title!
 pub fn query_now_playing(station_name: &str) -> Option<NowPlaying> {
@@ -617,6 +826,8 @@ pub fn query_now_playing(station_name: &str) -> Option<NowPlaying> {
 
         let final_title = if title.is_empty() { "Spotify".to_string() } else { title };
         let final_artist = if artist.is_empty() { source_fallback.to_string() } else { artist };
+        // The wheel icon art follows the track.
+        request_album_art(&props, &format!("{final_artist} - {final_title}"));
         // Keep TrackClock synced with SMTC timeline so 4 Hz UI wheel updates tick smoothly between polls.
         {
             let mut g = TRACK_CLOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -823,5 +1034,47 @@ mod tests {
         restore_spotify_session_volume();
         assert!(!WE_MODIFIED_VOL.load(Ordering::Acquire));
         assert!(SAVED_ORIG_VOL.lock().unwrap_or_else(|e| e.into_inner()).is_none());
+    }
+
+    #[test]
+    fn looks_like_real_cover_accepts_color_and_bw_rejects_placeholders() {
+        let count = 128 * 128;
+
+        // 1. Coloured cover -> accepted.
+        let mut color = vec![0u8; count * 4];
+        for px in color.chunks_exact_mut(4) {
+            px.copy_from_slice(&[200, 60, 40, 255]);
+        }
+        assert!(looks_like_real_cover(&color));
+
+        // 2. Real B&W photographic/gradient cover -> accepted.
+        let mut bw_photo = vec![0u8; count * 4];
+        for (i, px) in bw_photo.chunks_exact_mut(4).enumerate() {
+            let v = ((i * 255) / count) as u8;
+            px.copy_from_slice(&[v, v, v, 255]);
+        }
+        assert!(looks_like_real_cover(&bw_photo));
+
+        // 3. Spotify white mark on transparent background -> rejected.
+        let mut white_mark = vec![0u8; count * 4];
+        for px in white_mark.chunks_exact_mut(4).take(count / 4) {
+            px.copy_from_slice(&[255, 255, 255, 255]);
+        }
+        assert!(!looks_like_real_cover(&white_mark));
+
+        // 4. Flat 2-tone dark grey square + flat grey glyph placeholder -> rejected.
+        let mut two_tone = vec![0u8; count * 4];
+        for (i, px) in two_tone.chunks_exact_mut(4).enumerate() {
+            if i < count / 5 {
+                px.copy_from_slice(&[180, 180, 180, 255]);
+            } else {
+                px.copy_from_slice(&[40, 40, 40, 255]);
+            }
+        }
+        assert!(!looks_like_real_cover(&two_tone));
+
+        // 5. Empty / fully transparent -> rejected.
+        assert!(!looks_like_real_cover(&[]));
+        assert!(!looks_like_real_cover(&vec![0u8; count * 4]));
     }
 }
