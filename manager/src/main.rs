@@ -1085,11 +1085,18 @@ fn is_ignored_scan_dir(name: &str) -> bool {
     )
 }
 
+const MAX_DETECTED_PER_FAMILY: usize = 6;
+
+fn family_count(out: &[DetectedLauncher], family: &str) -> usize {
+    out.iter().filter(|d| d.family == family).count()
+}
+
 fn push_detected_launcher(
     out: &mut Vec<DetectedLauncher>,
     seen: &mut std::collections::HashSet<String>,
     candidate: &Path,
     active_root: Option<&Path>,
+    force_keep: bool,
 ) {
     let Some(layout) = find_layout(candidate) else { return };
     let key = layout.home.to_string_lossy().to_ascii_lowercase();
@@ -1111,6 +1118,9 @@ fn push_detected_launcher(
         };
         ("LARP".to_owned(), lbl)
     };
+    if !force_keep && !active && family_count(out, &family) >= MAX_DETECTED_PER_FAMILY {
+        return;
+    }
     let folder_name = layout
         .home
         .file_name()
@@ -1132,11 +1142,16 @@ fn scan_dir_for_launchers(
     depth: u8,
     active_root: Option<&Path>,
 ) {
-    if !base.is_dir() || out.len() >= 12 {
+    if !base.is_dir() {
+        return;
+    }
+    if family_count(out, "LARP") >= MAX_DETECTED_PER_FAMILY
+        && family_count(out, "VODKA") >= MAX_DETECTED_PER_FAMILY
+    {
         return;
     }
     if find_layout(base).is_some() {
-        push_detected_launcher(out, seen, base, active_root);
+        push_detected_launcher(out, seen, base, active_root, false);
         return;
     }
     if depth == 0 {
@@ -1155,11 +1170,13 @@ fn scan_dir_for_launchers(
         .collect();
     dirs.sort();
     for d in dirs {
-        if out.len() >= 12 {
+        if family_count(out, "LARP") >= MAX_DETECTED_PER_FAMILY
+            && family_count(out, "VODKA") >= MAX_DETECTED_PER_FAMILY
+        {
             break;
         }
         if find_layout(&d).is_some() {
-            push_detected_launcher(out, seen, &d, active_root);
+            push_detected_launcher(out, seen, &d, active_root, false);
         } else if depth > 1 {
             scan_dir_for_launchers(out, seen, &d, depth - 1, active_root);
         }
@@ -1175,7 +1192,7 @@ fn discover_launchers(config: &Config) -> Vec<DetectedLauncher> {
         .into_iter()
         .flatten()
     {
-        push_detected_launcher(&mut out, &mut seen, saved, active_root);
+        push_detected_launcher(&mut out, &mut seen, saved, active_root, true);
     }
 
     // Scan sibling & nearby parent directories of the currently configured root and of the manager exe.
@@ -3471,6 +3488,13 @@ mod tests {
     fn discover_launchers_finds_both_larp_and_vodka_siblings() {
         let base = std::env::temp_dir().join(format!("bbc-mm-disc-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
+        // Create 15 alphabetically-earlier LARP folders to prove LARP folders never starve VODKA!
+        for i in 0..15 {
+            let d = base.join(format!("aaa-larp-{i:02}")).join("Larp");
+            fs::create_dir_all(d.join("bin")).unwrap();
+            fs::write(d.join("bin").join("larp.exe"), b"LARP").unwrap();
+            fs::write(d.join("BUILD.txt"), "LARP v1.3.0\n").unwrap();
+        }
         let larp_dir = base.join("larp-130").join("Larp");
         let vodka_dir = base.join("vodka-063");
         fs::create_dir_all(larp_dir.join("bin")).unwrap();
