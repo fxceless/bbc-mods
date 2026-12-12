@@ -211,7 +211,11 @@ fn config_path() -> PathBuf {
 }
 
 fn load_config() -> Config {
-    fs::read_to_string(config_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    let mut c: Config = fs::read_to_string(config_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    if let Some(r) = c.root.clone() {
+        remember_family_root(&mut c, &r);
+    }
+    c
 }
 
 fn save_config(c: &Config) -> Result<(), String> {
@@ -1121,11 +1125,18 @@ fn push_detected_launcher(
     if !force_keep && !active && family_count(out, &family) >= MAX_DETECTED_PER_FAMILY {
         return;
     }
-    let folder_name = layout
+    let base_name = layout
         .home
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| layout.home.display().to_string());
+    let folder_name = if base_name.eq_ignore_ascii_case("larp")
+        && let Some(parent) = layout.home.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
+    {
+        format!("{parent}\\{base_name}")
+    } else {
+        base_name
+    };
     out.push(DetectedLauncher {
         family,
         label,
@@ -2433,6 +2444,9 @@ async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Resul
     let root = normalise_root(&p)?;
     {
         let mut c = app.config.lock().unwrap();
+        if let Some(prev) = c.root.clone() {
+            remember_family_root(&mut c, &prev);
+        }
         if c.root.as_ref() != Some(&root) {
             c.start = None;
         }
@@ -2451,6 +2465,9 @@ async fn select_launcher(app: State<'_, App>, path: String) -> Result<Status, St
     let root = normalise_root(Path::new(&path))?;
     {
         let mut c = app.config.lock().unwrap();
+        if let Some(prev) = c.root.clone() {
+            remember_family_root(&mut c, &prev);
+        }
         if c.root.as_ref() != Some(&root) {
             c.start = None;
         }
