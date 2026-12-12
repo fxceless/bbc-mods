@@ -781,6 +781,13 @@ fn is_known_modded_exe(cat: &Catalog, hash: &str) -> bool {
         .any(|k| k.exe_sha256.eq_ignore_ascii_case(hash))
 }
 
+/// Verifies that both bundled VISF `.panim` animation packs are actually extracted in `<home>\mods\intimacy\packs\`.
+fn intimacy_packs_present(layout: &Layout) -> bool {
+    let packs_root = layout.home.join("mods").join("intimacy").join("packs");
+    packs_root.join("mandy_bedroom_core").join("pack.json").is_file()
+        && packs_root.join("billyy_extended").join("pack.json").is_file()
+}
+
 fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>, Option<&'static str>, bool) {
     // 1) Universal DLL mod loader (`bin\xinput1_4.dll` + `bin\bbc_mods.dll`): survives every LARP update!
     let loader = layout.loader_dll();
@@ -788,20 +795,27 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
     if loader.is_file() && payload.is_file() {
         let lh = file_hash(app, &loader);
         let ph = file_hash(app, &payload);
+        let packs_ok = !cat.mods.iter().any(|m| m.id == "intimacy") || intimacy_packs_present(layout);
         if let (Some(u), Some(lh), Some(ph)) = (&cat.universal, lh.as_deref(), ph.as_deref()) {
             let plugins_ok = u.plugins.iter().all(|(rel, want)| {
                 let p = layout.dir.join(rel);
                 file_hash(app, &p).is_some_and(|got| got.eq_ignore_ascii_case(want))
             });
             if u.loader_sha256.eq_ignore_ascii_case(lh) && u.payload_sha256.eq_ignore_ascii_case(ph) && plugins_ok {
-                return (Some(cat.version.clone()), Some("universal"), true);
+                if packs_ok {
+                    return (Some(cat.version.clone()), Some("universal"), true);
+                }
+                return (Some(format!("{} (missing animation packs)", cat.version)), Some("universal"), false);
             }
             if let Some(prev) = u.previous.iter().find(|k| k.exe_sha256.eq_ignore_ascii_case(ph)) {
                 return (Some(prev.version.clone()), Some("universal"), false);
             }
             return (Some("custom".into()), Some("universal"), false);
         }
-        // Universal DLLs installed manually before catalog listed them: recognized as active!
+        // Universal DLLs installed manually before catalog listed them: still flag if VISF packs are missing.
+        if !packs_ok {
+            return (Some(format!("{} (missing animation packs)", cat.version)), Some("universal"), false);
+        }
         return (Some(cat.version.clone()), Some("universal"), true);
     }
 
@@ -3006,5 +3020,54 @@ mod tests {
         assert_eq!(resolve_game_dir(&cfg_bad, Some(&layout)), Some(game_dir.clone()));
 
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn detect_install_flags_missing_intimacy_packs() {
+        let dir = std::env::temp_dir().join(format!("bbc-mm-packs-check-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::write(dir.join("bin").join("larp.exe"), b"STOCK").unwrap();
+        fs::write(dir.join("bin").join("xinput1_4.dll"), b"LOADER").unwrap();
+        fs::write(dir.join("bin").join("bbc_mods.dll"), b"PAYLOAD").unwrap();
+        let layout = find_layout(&dir).unwrap();
+        let mut cat = built_in_catalog();
+        cat.universal = Some(UniversalPackage {
+            file: "bbc-mods-universal-0.7.9.zip".into(),
+            sha256: "0".into(),
+            size: 1,
+            loader_sha256: sha256_file(&layout.loader_dll()).unwrap(),
+            payload_sha256: sha256_file(&layout.payload_dll()).unwrap(),
+            plugins: BTreeMap::new(),
+            previous: vec![],
+        });
+        let app = App {
+            config: Mutex::new(Config::default()),
+            catalog: Mutex::new((cat.clone(), "test")),
+            larp_release: Mutex::new(None),
+            hashes: Mutex::new(HashMap::new()),
+            compiled_mods: Mutex::new(HashMap::new()),
+            mandy_patch: Mutex::new(None),
+            busy: Mutex::new(false),
+        };
+
+        // Missing packs -> NOT up to date!
+        let (ver, mode, up) = detect_install(&app, &layout, &cat);
+        assert_eq!(mode, Some("universal"));
+        assert!(!up, "expected missing packs to mark install as not up-to-date");
+        assert!(ver.unwrap_or_default().contains("missing animation packs"));
+
+        // Present packs -> up to date!
+        for pack in ["mandy_bedroom_core", "billyy_extended"] {
+            let p = dir.join("mods").join("intimacy").join("packs").join(pack);
+            fs::create_dir_all(&p).unwrap();
+            fs::write(p.join("pack.json"), "{}").unwrap();
+        }
+        let (ver2, mode2, up2) = detect_install(&app, &layout, &cat);
+        assert_eq!(mode2, Some("universal"));
+        assert!(up2, "expected present packs to mark install as up-to-date");
+        assert_eq!(ver2.as_deref(), Some(cat.version.as_str()));
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
