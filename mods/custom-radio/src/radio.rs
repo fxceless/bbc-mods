@@ -1455,7 +1455,9 @@ fn input_thread() {
                     if dr_now && !prev_rb_right { push_cmd(Cmd::NextTrack); }
                     if dpad_left_held && !prev_rb_left { push_cmd(Cmd::PrevTrack); }
                     if dd_now && !prev_rb_down { push_cmd(Cmd::TogglePlayPause); }
-                    if r3_now && !prev_rb_vol { push_cmd(Cmd::VolumeStep); }
+                    // On a world radio set its own Y button sets the volume: R3 steps the vehicle radio's only
+                    // (on foot it would silently change the vehicle volume).
+                    if r3_now && !prev_rb_vol && snap.in_vehicle { push_cmd(Cmd::VolumeStep); }
                 }
                 prev_rb_right = dr_now;
                 prev_rb_left = dpad_left_held;
