@@ -72,9 +72,14 @@
           <div class="num">1</div>
           <div class="body">
             <h2>Your launcher folder</h2>
+            <div class="launcher-switch" id="launcher-switch">
+              <button class="pill-btn" id="btn-use-larp">LARP</button>
+              <button class="pill-btn" id="btn-use-vodka">VODKA</button>
+            </div>
             <p class="path" id="root-path">Not picked yet</p>
+            <div class="launcher-detected" id="launcher-detected" hidden></div>
             <p class="state" id="larp-state" hidden></p>
-            <p class="hint">The LARP folder you play from (with a <b>bin</b> folder holding <b>larp.exe</b>). No launcher yet? <button class="link" id="btn-getlarp2">Get LARP</button></p>
+            <p class="hint">Pick either a <b>LARP</b> (<b>bin\larp.exe</b>) or <b>VODKA</b> (<b>vodka.exe</b>) folder. No launcher yet? <button class="link" id="btn-getlarp2">Get LARP</button> &middot; <button class="link" id="btn-getvodka">Get VODKA</button></p>
           </div>
           <div class="step-btns">
             <button class="btn row-btn" id="btn-update-larp" hidden>Update LARP</button>

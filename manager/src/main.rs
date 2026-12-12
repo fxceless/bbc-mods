@@ -26,6 +26,8 @@ const OWNER: &str = concat!("fx", "celess");
 const REPO: &str = "bbc-mods";
 const LARP_OWNER: &str = "larpcity";
 const LARP_REPO: &str = "larp";
+const VODKA_OWNER: &str = "skuza-oss";
+const VODKA_REPO: &str = "vodka";
 const CATALOG_ASSET: &str = "catalog.json";
 const BACKUP_DIR: &str = "bbc-backup";
 const BACKUP_LIST: &str = "backup.json";
@@ -181,6 +183,10 @@ struct Config {
     root: Option<PathBuf>,
     start: Option<PathBuf>,
     #[serde(default)]
+    larp_root: Option<PathBuf>,
+    #[serde(default)]
+    vodka_root: Option<PathBuf>,
+    #[serde(default)]
     game_dir: Option<PathBuf>,
     #[serde(default = "default_true")]
     auto_update_mods: bool,
@@ -188,7 +194,14 @@ struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { root: None, start: None, game_dir: None, auto_update_mods: true }
+        Self {
+            root: None,
+            start: None,
+            larp_root: None,
+            vodka_root: None,
+            game_dir: None,
+            auto_update_mods: true,
+        }
     }
 }
 
@@ -771,6 +784,15 @@ struct MandyPatchInfo {
     detail: String,
 }
 
+#[derive(Serialize, Clone, Debug)]
+struct DetectedLauncher {
+    family: String,
+    label: String,
+    folder_name: String,
+    path: String,
+    active: bool,
+}
+
 #[derive(Serialize)]
 struct Status {
     root: Option<String>,
@@ -798,6 +820,7 @@ struct Status {
     /// universal DLL loader `xinput1_4.dll` to back off so hooks don't collide).
     legacy_compiled_exe: bool,
     mandy_patch: MandyPatchInfo,
+    detected_launchers: Vec<DetectedLauncher>,
 }
 
 /// Streaming scan for the compiled-in `bbc-mods` marker (`BBC_PAUSE_ENTRIES`) inside an `.exe`.
@@ -1041,6 +1064,161 @@ fn inspect_mandy_patch(app: &App, config: &Config, layout: Option<&Layout>) -> M
     }
 }
 
+fn is_ignored_scan_dir(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "official"
+            | "bbc-backup"
+            | ".git"
+            | "target"
+            | "node_modules"
+            | "src"
+            | "backups"
+            | "kept-builds"
+            | "cache"
+            | "vodka-cache"
+            | "downloads"
+            | "notes"
+            | "council"
+            | "tools"
+    )
+}
+
+fn push_detected_launcher(
+    out: &mut Vec<DetectedLauncher>,
+    seen: &mut std::collections::HashSet<String>,
+    candidate: &Path,
+    active_root: Option<&Path>,
+) {
+    let Some(layout) = find_layout(candidate) else { return };
+    let key = layout.home.to_string_lossy().to_ascii_lowercase();
+    if !seen.insert(key) {
+        return;
+    }
+    let active = active_root.is_some_and(|a| a.to_string_lossy().eq_ignore_ascii_case(&layout.home.to_string_lossy()));
+    let (family, label) = if is_vodka_layout(&layout) {
+        let lbl = match vodka_version(&layout) {
+            Some((a, b, c)) => format!("VODKA v{a}.{b}.{c}"),
+            None => "VODKA".into(),
+        };
+        ("VODKA".to_owned(), lbl)
+    } else {
+        let line = build_line(&layout);
+        let lbl = match larp_version(&line).or_else(|| version_in(&line)) {
+            Some((a, b, c)) => format!("LARP v{a}.{b}.{c}"),
+            None => "LARP".into(),
+        };
+        ("LARP".to_owned(), lbl)
+    };
+    let folder_name = layout
+        .home
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| layout.home.display().to_string());
+    out.push(DetectedLauncher {
+        family,
+        label,
+        folder_name,
+        path: layout.home.display().to_string(),
+        active,
+    });
+}
+
+fn scan_dir_for_launchers(
+    out: &mut Vec<DetectedLauncher>,
+    seen: &mut std::collections::HashSet<String>,
+    base: &Path,
+    depth: u8,
+    active_root: Option<&Path>,
+) {
+    if !base.is_dir() || out.len() >= 12 {
+        return;
+    }
+    if find_layout(base).is_some() {
+        push_detected_launcher(out, seen, base, active_root);
+        return;
+    }
+    if depth == 0 {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(base) else { return };
+    let mut dirs: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| !n.starts_with('.') && !is_ignored_scan_dir(n))
+        })
+        .collect();
+    dirs.sort();
+    for d in dirs {
+        if out.len() >= 12 {
+            break;
+        }
+        if find_layout(&d).is_some() {
+            push_detected_launcher(out, seen, &d, active_root);
+        } else if depth > 1 {
+            scan_dir_for_launchers(out, seen, &d, depth - 1, active_root);
+        }
+    }
+}
+
+fn discover_launchers(config: &Config) -> Vec<DetectedLauncher> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let active_root = config.root.as_deref();
+
+    for saved in [config.root.as_deref(), config.larp_root.as_deref(), config.vodka_root.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        push_detected_launcher(&mut out, &mut seen, saved, active_root);
+    }
+
+    // Scan sibling & nearby parent directories of the currently configured root and of the manager exe.
+    let mut scan_bases: Vec<(PathBuf, u8)> = Vec::new();
+    if let Some(r) = config.root.as_deref() {
+        if let Some(p1) = r.parent() {
+            scan_bases.push((p1.to_path_buf(), 2));
+            if let Some(p2) = p1.parent() {
+                scan_bases.push((p2.to_path_buf(), 2));
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        scan_bases.push((dir.to_path_buf(), 2));
+        if let Some(p1) = dir.parent() {
+            scan_bases.push((p1.to_path_buf(), 2));
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        for sub in ["Desktop", "Downloads", "Documents"] {
+            scan_bases.push((profile.join(sub), 2));
+        }
+    }
+    scan_bases.push((PathBuf::from("C:\\Games"), 2));
+
+    for (base, depth) in scan_bases {
+        scan_dir_for_launchers(&mut out, &mut seen, &base, depth, active_root);
+    }
+    out
+}
+
+fn remember_family_root(c: &mut Config, root: &Path) {
+    if let Some(l) = find_layout(root) {
+        if is_vodka_layout(&l) {
+            c.vodka_root = Some(l.home);
+        } else {
+            c.larp_root = Some(l.home);
+        }
+    }
+}
+
 fn status(app: &App) -> Status {
     let config = app.config.lock().unwrap().clone();
     let (catalog, source) = app.catalog.lock().unwrap().clone();
@@ -1106,6 +1284,7 @@ fn status(app: &App) -> Status {
         manager_update_available,
         legacy_compiled_exe,
         mandy_patch,
+        detected_launchers: discover_launchers(&config),
         catalog,
         catalog_source: source,
     }
@@ -2226,7 +2405,10 @@ async fn update_larp(handle: AppHandle, app: State<'_, App>) -> Result<Status, S
 #[tauri::command]
 async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Result<Status, String> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        rfd::FileDialog::new().set_parent(&window).set_title("Pick the launcher folder you play from").pick_folder()
+        rfd::FileDialog::new()
+            .set_parent(&window)
+            .set_title("Pick your LARP or VODKA launcher folder")
+            .pick_folder()
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -2237,9 +2419,31 @@ async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Resul
         if c.root.as_ref() != Some(&root) {
             c.start = None;
         }
+        remember_family_root(&mut c, &root);
         c.root = Some(root);
         save_config(&c)?;
     }
+    app.hashes.lock().unwrap().clear();
+    app.compiled_mods.lock().unwrap().clear();
+    *app.mandy_patch.lock().unwrap() = None;
+    Ok(status(&app))
+}
+
+#[tauri::command]
+async fn select_launcher(app: State<'_, App>, path: String) -> Result<Status, String> {
+    let root = normalise_root(Path::new(&path))?;
+    {
+        let mut c = app.config.lock().unwrap();
+        if c.root.as_ref() != Some(&root) {
+            c.start = None;
+        }
+        remember_family_root(&mut c, &root);
+        c.root = Some(root);
+        save_config(&c)?;
+    }
+    app.hashes.lock().unwrap().clear();
+    app.compiled_mods.lock().unwrap().clear();
+    *app.mandy_patch.lock().unwrap() = None;
     Ok(status(&app))
 }
 
@@ -2627,6 +2831,18 @@ async fn open_larp_releases(window: tauri::WebviewWindow) -> Result<(), String> 
 }
 
 #[tauri::command]
+async fn open_vodka_releases(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
+    std::process::Command::new("explorer")
+        .arg(format!("https://github.com/{VODKA_OWNER}/{VODKA_REPO}/releases"))
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn open_releases(window: tauri::WebviewWindow) -> Result<(), String> {
     if !window.is_focused().unwrap_or(false) {
         return Ok(());
@@ -2667,6 +2883,7 @@ fn main() {
             set_auto_update_mods,
             update_manager,
             pick_folder,
+            select_launcher,
             set_start,
             set_switch,
             install_online,
@@ -2680,7 +2897,8 @@ fn main() {
             apply_mandy_patch,
             restore_mandy_patch,
             open_releases,
-            open_larp_releases
+            open_larp_releases,
+            open_vodka_releases
         ])
         .run(tauri::generate_context!())
         .expect("the manager window could not start");
@@ -3247,5 +3465,32 @@ mod tests {
         assert!(!dir.join("bbc_mods.dll").exists());
         assert!(!dir.join("mods").join("custom_radio.dll").exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn discover_launchers_finds_both_larp_and_vodka_siblings() {
+        let base = std::env::temp_dir().join(format!("bbc-mm-disc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let larp_dir = base.join("larp-130").join("Larp");
+        let vodka_dir = base.join("vodka-063");
+        fs::create_dir_all(larp_dir.join("bin")).unwrap();
+        fs::write(larp_dir.join("bin").join("larp.exe"), b"LARP").unwrap();
+        fs::write(larp_dir.join("BUILD.txt"), "LARP v1.3.0\n").unwrap();
+        fs::create_dir_all(&vodka_dir).unwrap();
+        fs::write(vodka_dir.join("vodka.exe"), b"VODKA").unwrap();
+        fs::write(vodka_dir.join("vodka-launcher.exe"), b"VL").unwrap();
+        fs::write(vodka_dir.join("CHANGELOG.md"), "# Changelog\n## 0.6.3\n").unwrap();
+
+        let cfg = Config { root: Some(larp_dir.clone()), ..Config::default() };
+        let found = discover_launchers(&cfg);
+        assert!(
+            found.iter().any(|d| d.family == "LARP" && Path::new(&d.path) == larp_dir && d.active),
+            "expected LARP active: {found:?}"
+        );
+        assert!(
+            found.iter().any(|d| d.family == "VODKA" && Path::new(&d.path) == vodka_dir && !d.active),
+            "expected sibling VODKA discovered: {found:?}"
+        );
+        fs::remove_dir_all(&base).unwrap();
     }
 }

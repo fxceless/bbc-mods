@@ -118,11 +118,12 @@ function renderChip() {
   const c = $("chip");
   c.replaceChildren();
   if (!S.root) { c.className = "chip bad"; c.append("Launcher folder not picked"); return; }
-  if (S.legacy_compiled_exe) { c.className = "chip warn"; c.append("Needs stock ", el("b", null, "larp.exe")); return; }
+  const fam = S.launcher && S.launcher.family && S.launcher.family !== "Other" ? S.launcher.family + " · " : "";
+  if (S.legacy_compiled_exe) { c.className = "chip warn"; c.append(fam, "Needs stock ", el("b", null, "larp.exe")); return; }
   const modeTag = S.install_mode === "universal" ? " (Universal)" : "";
-  if (S.installed && S.up_to_date) { c.className = "chip ok"; c.append("Mod support ", el("b", null, "v" + S.installed + modeTag)); return; }
-  if (S.installed) { c.className = "chip warn"; c.append("Update ready ", el("b", null, "v" + S.catalog.version)); return; }
-  c.className = "chip bad"; c.append("Mod support not installed");
+  if (S.installed && S.up_to_date) { c.className = "chip ok"; c.append(fam, "Mod support ", el("b", null, "v" + S.installed + modeTag)); return; }
+  if (S.installed) { c.className = "chip warn"; c.append(fam, "Update ready ", el("b", null, "v" + S.catalog.version)); return; }
+  c.className = "chip bad"; c.append(fam, "Mod support not installed");
 }
 
 function renderPlay() {
@@ -332,6 +333,37 @@ function renderInstall() {
   const n = nav.install;
   zones = [[], []];
   // Step 1
+  const detected = Array.isArray(S.detected_launchers) ? S.detected_launchers : [];
+  const larpDet = detected.find((d) => d.family === "LARP");
+  const vodkaDet = detected.find((d) => d.family === "VODKA");
+  const activeFam = S.launcher && S.launcher.family ? S.launcher.family : "";
+  const bLarp = $("btn-use-larp");
+  const bVodka = $("btn-use-vodka");
+  bLarp.classList.toggle("active", activeFam === "LARP");
+  bVodka.classList.toggle("active", activeFam === "VODKA");
+  bLarp.textContent = larpDet ? `LARP (${larpDet.folder_name})` : "LARP (Browse...)";
+  bVodka.textContent = vodkaDet ? `VODKA (${vodkaDet.folder_name})` : "VODKA (Browse...)";
+  bLarp.disabled = busy || S.running;
+  bVodka.disabled = busy || S.running;
+  bLarp.onclick = () => (larpDet ? selectLauncher(larpDet.path) : pickFolder());
+  bVodka.onclick = () => (vodkaDet ? selectLauncher(vodkaDet.path) : pickFolder());
+
+  const detBox = $("launcher-detected");
+  detBox.replaceChildren();
+  if (detected.length > 1) {
+    detBox.hidden = false;
+    detBox.append(el("span", "det-label", "Detected:"));
+    detected.forEach((d) => {
+      const cb = el("button", "det-chip" + (d.active ? " active" : ""), `${d.label} · ${d.folder_name}`);
+      cb.title = d.path;
+      cb.disabled = busy || S.running || d.active;
+      cb.onclick = () => selectLauncher(d.path);
+      detBox.append(cb);
+    });
+  } else {
+    detBox.hidden = true;
+  }
+
   $("root-path").textContent = S.root || "Not picked yet";
   $("step1").classList.toggle("done", !!S.root);
   $("btn-pick").textContent = S.root ? "Change" : "Browse";
@@ -405,8 +437,8 @@ function renderInstall() {
   $("btn-restore").disabled = !S.backup || busy || S.running;
 
   const steps = [
-    { el: $("step1"), btn: ubtn.hidden ? $("btn-pick") : ubtn, help: ubtn.hidden ? "Show the manager the launcher folder you play from." : "Updates LARP directly from larpcity/larp while keeping mods, launch.ps1/series-x.cmd/options.ini settings, custom radios, saves and shader cache intact." },
-    { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || "Installs mod support into your launcher folder. Universal mode works across all LARP updates without touching larp.exe." },
+    { el: $("step1"), btn: ubtn.hidden ? $("btn-pick") : ubtn, help: ubtn.hidden ? "Show the manager the LARP or VODKA folder you play from." : "Updates LARP directly from larpcity/larp while keeping mods, launch.ps1/series-x.cmd/options.ini settings, custom radios, saves and shader cache intact." },
+    { el: $("step2"), btn: $("btn-install"), help: blockedHelp() || "Installs mod support into your LARP or VODKA folder. Universal mode works across LARP and VODKA updates without touching larp.exe or vodka.exe." },
     { el: $("step3"), btn: $("btn-gomods"), help: "Pick which mods are on." },
     { el: $("step4"), btn: $("btn-restore"), help: "Removes mod DLLs or restores backed-up original launcher files." },
   ];
@@ -456,7 +488,7 @@ function renderSettings() {
 
   if (n.idx[0] === 0) {
     if (!S.root) { d.append(el("div", "desc", "Pick your launcher folder first (Install tab).")); return; }
-    if (!S.scripts.length) { d.append(el("div", "desc", "No start files (.cmd) were found in your launcher folder.")); return; }
+    if (!S.scripts.length) { d.append(el("div", "desc", "No start files (.cmd, .bat, or vodka-launcher.exe) were found in your launcher folder.")); return; }
     d.append(el("div", "section-title", "Start files found"));
     const box = el("div", "switches");
     S.scripts.forEach((name) => {
@@ -483,7 +515,14 @@ function renderSettings() {
     const kv = el("div", "kv"); kv.append(el("b", null, "Mod list"), el("span", null, S.catalog_source === "online" ? "Online: newest release (fxceless/bbc-mods)" : "Built in (not checked online yet)"));
     const kv2 = el("div", "kv"); kv2.append(el("b", null, "Newest mod pack"), el("span", null, "v" + S.catalog.version + (S.catalog.universal ? " (Universal DLL)" : S.catalog.package ? "" : " (no download yet)")));
     const kv3 = el("div", "kv"); kv3.append(el("b", null, "Installed mods"), el("span", null, S.installed ? `v${S.installed} (${S.install_mode || "legacy"})` : "No"));
-    const kv4 = el("div", "kv"); kv4.append(el("b", null, "Upstream LARP"), el("span", null, S.larp_update ? (S.larp_update.available ? `v${S.larp_update.current} → v${S.larp_update.latest} available` : `v${S.larp_update.current} (up to date)`) : "Not checked yet"));
+    const isVodkaUpd = S.launcher && S.launcher.family === "VODKA";
+    const kv4 = el("div", "kv");
+    if (isVodkaUpd) {
+      const vv = S.launcher.version ? `v${S.launcher.version} — ` : "";
+      kv4.append(el("b", null, "VODKA launcher"), el("span", null, `${vv}update via VODKA Launcher (BBC mods stay intact)`));
+    } else {
+      kv4.append(el("b", null, "Upstream LARP"), el("span", null, S.larp_update ? (S.larp_update.available ? `v${S.larp_update.current} → v${S.larp_update.latest} available` : `v${S.larp_update.current} (up to date)`) : "Not checked yet"));
+    }
     const kv5 = el("div", "kv"); kv5.append(el("b", null, "Manager version"), el("span", null, "v" + (S.manager_version || "0.1.0") + (S.manager_update_available && S.catalog.manager ? ` → v${S.catalog.manager.version} available` : " (up to date)")));
     d.append(kv, kv2, kv3, kv4, kv5);
     const box = el("div", "actions-row");
@@ -499,6 +538,7 @@ function renderSettings() {
     }
     addButton(box, "Mod releases", () => call("open_releases"), "Opens the BBC Mods release page in your browser.");
     addButton(box, "LARP releases", () => call("open_larp_releases"), "Opens github.com/larpcity/larp/releases in your browser.");
+    addButton(box, "VODKA releases", () => call("open_vodka_releases"), "Opens github.com/skuza-oss/vodka/releases in your browser.");
     d.append(box);
   } else {
     d.append(el("div", "desc",
@@ -658,6 +698,14 @@ async function pickFolder() {
   try { S = await call("pick_folder"); } catch { return; }
   render();
   if (S.root) toast("Launcher folder set.", true);
+}
+
+async function selectLauncher(path) {
+  if (busy) return;
+  try { S = await call("select_launcher", { path }); } catch { return; }
+  render();
+  const fam = S.launcher && S.launcher.family ? S.launcher.family : "Launcher";
+  toast(`Switched to ${fam}.`, true);
 }
 
 async function pickGameDir() {
@@ -860,6 +908,7 @@ $("btn-pick").onclick = pickFolder;
 $("btn-update-larp").onclick = updateLarp;
 $("btn-getlarp").onclick = () => call("open_larp_releases");
 $("btn-getlarp2").onclick = () => call("open_larp_releases");
+$("btn-getvodka").onclick = () => call("open_vodka_releases");
 $("btn-install").onclick = install;
 $("btn-zip").onclick = installZip;
 $("btn-restore").onclick = restore;
