@@ -1,5 +1,5 @@
 {
-  "version": "0.7.7",
+  "version": "0.7.8",
   "base": "LarpCity (Universal)",
   "package": null,
   "previous": [],
@@ -119,7 +119,7 @@
     {
       "id": "intimacy",
       "name": "VISF — VI Sex Framework (WIP)",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "tag": "WIP",
       "always_on": false,
       "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 (standalone repo: github.com/fxceless/VISF). Currently features Mandy (Pipework sink mission branch + native Contacts & WhatUp! Bootycall with car pickup or crib walk-up, native CPedGroup companion AI, and 19 paired positions across 2 included .panim packs, with breast/booty physics, facial expressions, native voice audio, and orbit/POV camera). More partners, scenes, and options will be added in future updates. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. MANDY BODY SETUP: VISF automatically equips Mandy's skin-tone-matched vagina and nipples at runtime; click Apply Mandy Areola Patch below to add her matching rosy-tan chest areolas.",
@@ -141,7 +141,7 @@
         {
           "key": "intimacy.mandy_bootycall",
           "label": "Mandy Phone Contact (Bootycall)",
-          "help": "Adds Mandy to Jason's native Contacts & WhatUp! apps after Pipework so you can text her anytime in free-roam (car pickup or crib walk-up; Y/E to spend time, X/G to send home).",
+          "help": "Adds Mandy to Jason's native Contacts & WhatUp! apps after Pipework so you can text her anytime in free-roam (car pickup or crib walk-up; native prompt keys for KB+M & controller).",
           "needs": "intimacy.enabled",
           "default_on": true
         },
