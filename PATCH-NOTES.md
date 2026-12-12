@@ -1,21 +1,21 @@
-## BBC Mods v0.7.5 + BBC Mod Manager v0.3.7 — Patch Notes
+## BBC Mods v0.7.6 + BBC Mod Manager v0.3.8 — Patch Notes
 
-### New — 1-Click Mandy Skin & Areola Texture Patcher (`BBC-Mod-Manager.exe` & `Mandy-Areola-Patcher.exe`)
-- **Fixes Mandy's missing areolas when undressed or wearing open outfits:**
-  - Stock GTA 6 ships Mandy's chest diffuse texture (`#988` inside `data\ttdb\peds\ttdb_peds_1_3.ttpf`) with smooth, unpainted skin over the chest area.
-  - Added a pure-Rust procedural texture patcher that decodes only texture `#988`'s mipmaps, blends tone-matched rosy-tan areolas with natural feathered edges and subtle skin grain, re-encodes only the modified BC7 blocks, and rewrites `ttdb_peds_1_3.ttpf` in place in ~1 second.
-  - **Zero copyrighted Rockstar game assets redistributed** — the patcher modifies your own local GTA 6 file procedurally.
-  - **Safe & reversible:** verifies the exact stock chunk SHA-256 before patching, automatically saves a full backup at `data\ttdb\peds\ttdb_peds_1_3.ttpf.bbc-orig`, verifies the patched output hash before swapping it in, and provides **1-click Restore** back to stock at any time.
-  - Leaves Lucia, Vicki, and all other textures/chunks byte-for-byte untouched.
-  - Works universally across every LARP build and launcher (including stock LARP, CNF-Larp-Community, and AmericasLauncher).
-- **Available in two ways:**
-  1. **Inside BBC Mod Manager v0.3.7** — open **Mods → Undress, Character Swap & Wardrobe → Mandy Skin & Areola Texture Patch** and click **Apply Mandy Areola Patch** (auto-detects your GTA 6 folder from `game-dir.txt`, or lets you pick it once; full mouse, keyboard, and controller support).
-  2. **Standalone `Mandy-Areola-Patcher.exe`** — double-click to auto-detect or pick your GTA 6 folder and patch/restore in one click (also supports CLI `--status`, `--patch`, `--restore`).
+### NEW — VISF (VI Sex Framework) v0.1.0 — Work In Progress (`bbc_mods.dll` + 2 Animation Packs)
+- **Standalone repository:** **[github.com/fxceless/VISF](https://github.com/fxceless/VISF)**
+- **Work In Progress (WIP):** Opt-in (off by default) under **BBC Mod Manager → Mods → VISF — VI Sex Framework (WIP)** and **Pause Menu → Mod Settings → Intimacy**. More partners, scenes, animations, and options will be added in future updates.
+- **⚠️ Multi-Mod Compatibility Warning:** Because VISF is currently a WIP, **having other mods enabled alongside VISF may potentially cause bugs or conflicts**. If you run into issues, disable other mods while using VISF (or try the standalone VISF-only package at **[fxceless/VISF Releases](https://github.com/fxceless/VISF/releases)**).
+- **What's Included in v0.1.0 (WIP):**
+  - **Mandy — *Pipework* (`COM_KBOS_NEIGHB`) Mission Hook:** Native in-game choice modal to stay with Mandy after fixing her sink instead of Jason rejecting her.
+  - **Mandy — Native Contacts & WhatUp! Bootycall (Post-Pipework Free-Roam):** Unlocks automatically after *Pipework* while playing as Jason (hidden on pre-Pipework saves). Text Mandy natively in WhatUp! to either pick her up outside her Key Lento house (Mode A — she joins Jason's native `CPedGroup`, boards cars, and rides home) or have her walk right up to Jason's crib (Mode B — ~5 s walk up the stairs). At any safehouse on foot near Mandy, press **`Y` / `E`** (*Spend Time With Mandy*) or **`X` / `G`** (*Send Mandy Home*); prompts hide automatically while inside vehicles so `Y` always exits cars cleanly.
+  - **19 Paired Positions Included Automatically:** Bundles `mods/intimacy/packs/mandy_bedroom_core` (11 positions) and `mods/intimacy/packs/billyy_extended` (8 positions) directly in `bbc-mods-universal-0.7.6.zip`, with smooth cross-fades, breast & booty spring-damper physics, dynamic facial expressions, native GTA 6 VOFX voice audio, and orbit/POV scene camera.
+- **Mandy Complete Body Setup (Areolas + Nipples + Skin-Tone-Matched Vagina):**
+  - **Skin-tone-matched vagina (`0x1EE1_EFB2`) & nipples (`0x768F_20FB`):** Equipped **automatically at runtime** by VISF during scenes (zero game-file edits needed for her vagina) and restored cleanly on exit.
+  - **Matching rosy-tan chest areolas:** Click **Apply Mandy Areola Patch** right on the **VISF** tab (or **Undress, Character Swap & Wardrobe** tab) in **BBC Mod Manager v0.3.8**, or run standalone **`Mandy-Areola-Patcher.exe`**. Automatically backs up `data\ttdb\peds\ttdb_peds_1_3.ttpf` (`ttdb_peds_1_3.ttpf.bbc-orig`) with 1-click Restore anytime.
 
-### BBC Mod Manager v0.3.7 (`BBC-Mod-Manager.exe`)
-- Added **Mandy Skin & Areola Texture Patch** card + 1-click **Apply Mandy Areola Patch**, **Restore Original Texture**, and **Pick / Change GTA 6 Folder** buttons under **Mods → Undress, Character Swap & Wardrobe**.
-- Updated built-in mod catalog to **v0.7.5**.
-- Includes all previous **v0.3.6 / v0.7.4** fixes (`Hold & Release` loadout wheel support, `A` / `Cross` / `Enter` toggle in `CLOTHES` tab, `RB` / `Q` tab cycling fix, 1-click LARP updates preserving settings/saves/cache, and focus-guarded controller navigation).
+### BBC Mod Manager v0.3.8 (`BBC-Mod-Manager.exe`)
+- Added **VISF — VI Sex Framework (WIP)** tab with master toggle (off by default), all VISF sub-toggles, prominent WIP & multi-mod compatibility notice, and the **1-click Mandy Skin & Areola Texture Patch** card right on the VISF tab.
+- Automatically installs both bundled VISF `.panim` animation packs (`mods\intimacy\packs\`) when installing/updating the universal mod package.
+- Updated built-in mod catalog to **v0.7.6**.
 
 ### Included Mods
 - **Mod Settings** v0.2.0 (`Pause Menu → Mod Settings`)
@@ -23,10 +23,11 @@
 - **Undress, Character Swap & Wardrobe** v1.0.1 (`bbc_mods.dll`) + **Mandy Skin & Areola Texture Patcher**
 - **Classic Mode** v0.2.1 (`bbc_mods.dll`)
 - **First Person** v0.1.0 (`bbc_mods.dll`)
+- **VISF — VI Sex Framework (WIP)** v0.1.0 (`bbc_mods.dll` + 19 bundled `.panim` animations, opt-in)
 
 ### Downloads
 - **`BBC-Mod-Manager.exe`** — 1-click installer, mod switcher, Mandy Skin & Areola Texture Patcher, LARP updater & auto-updater (recommended).
-- **`Mandy-Areola-Patcher.exe`** — Standalone 1-click Mandy Skin & Areola Texture Patcher (for players not using BBC Mod Manager).
-- **`bbc-mods-universal-0.7.5.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, Custom Radio tools, and `PATCH-NOTES.txt`) for any stock LARP v1.2.2+ release.
+- **`Mandy-Areola-Patcher.exe`** — Standalone 1-click Mandy Skin & Areola Texture Patcher.
+- **`bbc-mods-universal-0.7.6.zip`** — Universal DLL package (`bin/xinput1_4.dll`, `bin/bbc_mods.dll`, `bin/mods/custom_radio.dll`, `mods/intimacy/packs/*`, Custom Radio tools, and `PATCH-NOTES.txt`) for any stock LARP v1.2.2+ release.
 - **`PATCH-NOTES.txt`** — Full patch notes for this release.
 - **`catalog.json`** — Update manifest used automatically by BBC Mod Manager.

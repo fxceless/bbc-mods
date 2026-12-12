@@ -260,7 +260,21 @@ function renderMods() {
     });
     d.append(actions);
   }
-  if (m.id === "undress-wardrobe") {
+  if (m.id === "intimacy") {
+    const warn = el("div", "patch-card warn");
+    warn.append(el(
+      "div",
+      "patch-status",
+      "WIP Compatibility Notice: Having other mods enabled alongside VISF may potentially cause bugs or conflicts. If you run into issues, disable other mods while using VISF. More partners and options are coming in future updates."
+    ));
+    warn.append(el(
+      "div",
+      "patch-path",
+      "Mandy Body: VISF automatically equips Mandy's skin-tone-matched vagina & nipples at runtime — click Apply Mandy Areola Patch below for matching chest areolas."
+    ));
+    d.append(warn);
+  }
+  if (m.id === "undress-wardrobe" || m.id === "intimacy") {
     const mp = S.mandy_patch || { state: "not_set", game_dir: null, ttpf_path: null, backup: false, detail: "" };
     d.append(el("div", "section-title", "Mandy Skin & Areola Texture Patch"));
     const card = el("div", "patch-card " + (mp.state === "patched" ? "ok" : mp.state === "stock" ? "warn" : mp.state === "unknown" ? "bad" : ""));

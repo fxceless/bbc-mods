@@ -179,6 +179,7 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
         undress_wardrobe::install(base);
         classic_mode::install(base);
         first_person::install(base);
+        intimacy::install(base);
         bbc_mods::pause_entries::install(base);
         tracing::info!("bbc_mods.dll: all released mods installed cleanly");
     });

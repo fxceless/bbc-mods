@@ -46,6 +46,7 @@ jobs:
       - name: Test & build universal mod payload (bbc_mods.dll)
         shell: pwsh
         run: |
+          cargo test --lib --manifest-path mods/intimacy/Cargo.toml
           cargo test --lib --manifest-path payload/Cargo.toml
           cargo build --release --manifest-path payload/Cargo.toml
 
@@ -79,6 +80,7 @@ jobs:
             --payload "payload/target/release/bbc_mods.dll" `
             --plugin "mods/custom-radio/target/release/custom_radio.dll" `
             --radio-tools "mods/custom-radio/tools" `
+            --intimacy-packs "mods/intimacy/packs" `
             --patch-notes "PATCH-NOTES.md" `
             --manager "dist/BBC-Mod-Manager.exe" `
             --manager-version "${{ steps.ver.outputs.manager_version }}" `
@@ -96,6 +98,7 @@ jobs:
             --payload "payload/target/release/bbc_mods.dll" `
             --plugin "mods/custom-radio/target/release/custom_radio.dll" `
             --radio-tools "mods/custom-radio/tools" `
+            --intimacy-packs "mods/intimacy/packs" `
             --patch-notes "PATCH-NOTES.md" `
             --manager "dist/BBC-Mod-Manager.exe" `
             --manager-version "${{ steps.ver.outputs.manager_version }}" `

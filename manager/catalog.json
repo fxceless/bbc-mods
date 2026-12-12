@@ -1,5 +1,5 @@
 {
-  "version": "0.7.5",
+  "version": "0.7.6",
   "base": "LarpCity (Universal)",
   "package": null,
   "previous": [],
@@ -113,6 +113,72 @@
           "label": "First person view",
           "help": "Adds first person as camera view 4, on foot and in vehicles: hold D-pad down + X to change camera, or F4.",
           "needs": null
+        }
+      ]
+    },
+    {
+      "id": "intimacy",
+      "name": "VISF — VI Sex Framework (WIP)",
+      "version": "0.1.0",
+      "tag": "WIP",
+      "always_on": false,
+      "description": "WORK IN PROGRESS (WIP) — Native paired-animation & intimacy framework for GTA 6 (standalone repo: github.com/fxceless/VISF). Currently features Mandy (Pipework sink mission branch + native Contacts & WhatUp! Bootycall with car pickup or crib walk-up, native CPedGroup companion AI, and 19 paired positions across 2 included .panim packs, with breast/booty physics, facial expressions, native voice audio, and orbit/POV camera). More partners, scenes, and options will be added in future updates. WARNING: Having other mods enabled alongside VISF may potentially cause bugs or conflicts — if you hit issues, try disabling other mods while using VISF. MANDY BODY SETUP: VISF automatically equips Mandy's skin-tone-matched vagina and nipples at runtime; click Apply Mandy Areola Patch below to add her matching rosy-tan chest areolas.",
+      "switches": [
+        {
+          "key": "intimacy.enabled",
+          "label": "VISF — Intimacy Framework (WIP)",
+          "help": "Master toggle for VISF (off by default). WARNING: Running other mods simultaneously may be buggy — disable other mods if you encounter issues.",
+          "needs": null,
+          "default_on": false
+        },
+        {
+          "key": "intimacy.mandy_sink",
+          "label": "Mandy Sink Mission Hook (Pipework)",
+          "help": "Offer a native choice to stay with Mandy after fixing her sink in Pipework (COM_KBOS_NEIGHB).",
+          "needs": "intimacy.enabled",
+          "default_on": true
+        },
+        {
+          "key": "intimacy.mandy_bootycall",
+          "label": "Mandy Phone Contact (Bootycall)",
+          "help": "Adds Mandy to Jason's native Contacts & WhatUp! apps after Pipework so you can text her anytime in free-roam (car pickup or crib walk-up; Y/E to spend time, X/G to send home).",
+          "needs": "intimacy.enabled",
+          "default_on": true
+        },
+        {
+          "key": "intimacy.auto_undress",
+          "label": "Auto Undress Actors (Mandy Skin-Tone Body)",
+          "help": "Automatically strips actors for scenes, equips Mandy's skin-tone-matched vagina & nipples, and restores original outfits on exit.",
+          "needs": "intimacy.enabled",
+          "default_on": true
+        },
+        {
+          "key": "intimacy.erect_pose",
+          "label": "Male Genital Rig Posing",
+          "help": "Poses Jason's embedded genital rig during active scenes (Numpad 1/3 adjusts angle live).",
+          "needs": "intimacy.enabled",
+          "default_on": true
+        },
+        {
+          "key": "intimacy.breast_physics",
+          "label": "Breast Jiggle Physics",
+          "help": "Real-time 3D spring-damper physics on female breast bones.",
+          "needs": "intimacy.enabled",
+          "default_on": true
+        },
+        {
+          "key": "intimacy.butt_physics",
+          "label": "Booty Jiggle Physics",
+          "help": "Real-time 3D spring-damper physics on female butt & pelvis bones.",
+          "needs": "intimacy.enabled",
+          "default_on": true
+        },
+        {
+          "key": "intimacy.scene_camera",
+          "label": "Scene Orbit & POV Camera",
+          "help": "Allows F6 to cycle Free Orbit, Jason POV, Mandy POV, and Close-Up camera angles during scenes.",
+          "needs": "intimacy.enabled",
+          "default_on": true
         }
       ]
     }
