@@ -1,6 +1,6 @@
 # bbc-mods
 
-In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, and **BBC Mod Manager** for **[LarpCity (LARP)](https://github.com/larpcity/larp/releases)** and **[VODKA](https://github.com/skuza-oss/vodka/releases)**.
+In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, and **BBC Mod Manager** for **[LarpCity (LARP)](https://github.com/larpcity/larp/releases)**, **[VODKA](https://github.com/skuza-oss/vodka/releases)**, and **[JAXE](https://git.gtahub.st/MrEikka/jaxe)**.
 
 ## Included Mods
 
@@ -19,12 +19,13 @@ This repository contains no game files, assets, or executable code from the game
 
 ---
 
-## Launcher Support: LarpCity (LARP) & VODKA
+## Launcher Support: LarpCity (LARP), VODKA & JAXE
 
 All BBC Mods and VISF are loaded via a **universal, version-independent DLL loader** (`xinput1_4.dll` + `bbc_mods.dll`):
 
 - **LarpCity (LARP)** (`v1.2.2+` through `v1.3.x`, both **NVIDIA** and **AMD** builds): Installs into `bin\xinput1_4.dll`, `bin\bbc_mods.dll`, `bin\mods\custom_radio.dll`, `bin\mods\chainsaw.dll`, and `mods\intimacy\packs\*` without ever replacing `bin\larp.exe` — stays intact across upstream **[larpcity/larp](https://github.com/larpcity/larp/releases)** updates.
 - **VODKA** (`v0.6.3–v0.7.0+` flat layout): Installs `xinput1_4.dll` and `bbc_mods.dll` beside `vodka.exe` (with `mods\custom_radio.dll`, `mods\chainsaw.dll`, and `mods\intimacy\packs\*` in the VODKA root) without touching `vodka.exe` or `vodka-launcher.exe`. Works seamlessly with **VODKA Launcher**, preserves all mods across VODKA's built-in updater, and shares raw mouse input non-invasively with VODKA's aiming thread.
+- **JAXE** (**[MrEikka/jaxe](https://git.gtahub.st/MrEikka/jaxe)**): Installs the same universal DLL package into `bin\` beside `bin\jaxe.exe` without replacing `jaxe.exe`. BBC Mod Manager reads the GTA 6 folder from `jaxe.ini` and uses `jaxe Launcher.cmd` for Play; JAXE updates are handled by the JAXE launcher itself.
 - **Supports extra drop-in DLL plugins** in `mods\*.dll` exporting `extern "C" fn bbc_mod_init(base: usize, tls_index: u32)`.
 
 ---
@@ -33,13 +34,15 @@ All BBC Mods and VISF are loaded via a **universal, version-independent DLL load
 
 1. Open **[Releases](../../releases)** and download **`BBC-Mod-Manager.exe`** from the latest release.
 2. Run it. *(If Windows SmartScreen warns because the exe is unsigned, click **More info → Run anyway**.)*
-3. **Install** tab, Step 1: Choose **LARP** or **VODKA** — BBC Mod Manager auto-detects nearby **LARP** (`bin\larp.exe`) and **VODKA** (`vodka.exe`) folders, remembers both separately, and lets you switch between them in 1 click (or click **Browse** to pick any folder). No launcher yet? Click **Get LARP** or **Get VODKA**.
+3. **Install** tab, Step 1: Choose **LARP**, **VODKA**, or **JAXE** — BBC Mod Manager auto-detects nearby **LARP** (`bin\larp.exe`), **VODKA** (`vodka.exe`), and **JAXE** (`bin\jaxe.exe`) folders, remembers them separately, and lets you switch between them in 1 click (or click **Browse** to pick any folder). No launcher yet? Click **Get LARP**, **Get VODKA**, or **Get JAXE**.
    - On **LARP**, when a newer upstream release is out on **[larpcity/larp](https://github.com/larpcity/larp/releases)**, Step 1 shows an **Update to vX.Y.Z** button that updates LARP in place while keeping your mods, `mods.ini`, `options.ini`, `launch.ps1`, saves (`data\`), and shader cache (`cache\`) intact.
    - On **VODKA**, BBC Mod Manager auto-selects `vodka-launcher.exe` (changing the Play button to **Open VODKA**), auto-detects your GTA 6 `gameDir` from `launcher-config.json` for both the 1-click **Pester & Fappages UI Art Patcher** and **Mandy Areola Patcher**, and lets VODKA Launcher's own updater handle VODKA updates while keeping all BBC mods intact.
-4. Step 2: Click **Install**. The manager downloads the universal mod package (`bbc-mods-universal-*.zip`), verifies its SHA-256 checksum, and installs `xinput1_4.dll`, `bbc_mods.dll`, `custom_radio.dll`, `chainsaw.dll`, and VISF `.panim` animation packs into the right layout for LARP or VODKA automatically.
+   - On **JAXE**, BBC Mod Manager auto-detects `bin\jaxe.exe`, selects `jaxe Launcher.cmd` for Play, and reads your GTA 6 `gameDir` from `jaxe.ini` for the 1-click **Pester & Fappages UI Art Patcher** and **Mandy Areola Patcher**.
+4. Step 2: Click **Install**. The manager downloads the universal mod package (`bbc-mods-universal-*.zip`), verifies its SHA-256 checksum, and installs `xinput1_4.dll`, `bbc_mods.dll`, `custom_radio.dll`, `chainsaw.dll`, and VISF `.panim` animation packs into the right layout for LARP, VODKA, or JAXE automatically.
 5. **Mods** tab: Toggle the mods you want and click **Play** (or **Open VODKA**). You can also toggle them live in-game under **Pause Menu → Mod Settings**.
 
 - **Automatic updates**: On launch, BBC Mod Manager checks `fxceless/bbc-mods` for newer mod packs (toggleable under **Settings → Updates → Auto-update mods**) and notifies you if a newer `BBC-Mod-Manager.exe` is out (1-click self-update).
+- **Interface language**: Switch BBC Mod Manager between **English** and **中文** under **Settings → Language**; the choice applies immediately and is saved. This changes the manager interface (and its bundled catalog text), not the in-game mod text. The **Get JAXE** / **JAXE project** links open **[git.gtahub.st/MrEikka/jaxe](https://git.gtahub.st/MrEikka/jaxe)**.
 - **Undo anytime**: Click **Restore** on Step 4 to cleanly remove installed mod DLLs (`xinput1_4.dll`, `bbc_mods.dll`, `mods\custom_radio.dll`, `mods\chainsaw.dll`). Your `mods.ini`, `custom-radios\`, and launcher exe stay untouched.
 - **Controls**: Mouse, keyboard (`↑`/`↓`/`←`/`→`, `Enter`, `Esc`, `Q`/`E` for tabs, `P` to play), or controller (D-pad / stick, `A`/`B`, `LB`/`RB`, `Start`).
 - **Requirements**: Windows 10 or 11 (WebView2 runtime, pre-installed on Windows 11). Needs no administrator rights and modifies nothing outside your launcher folder.
@@ -231,7 +234,7 @@ Automated builds and GitHub Releases are configured in [`.github/workflows/relea
 
 ## The Settings File (`mods.ini`)
 
-Mod Settings saves its choices to `mods.ini` in your launcher root folder (the folder above `bin\larp.exe` on LARP, or directly beside `vodka.exe` on VODKA; override with `BBC_MODS_INI`). You can edit it while the game is closed:
+Mod Settings saves its choices to `mods.ini` in your launcher root folder (the folder above `bin\larp.exe` on LARP, above `bin\jaxe.exe` on JAXE, or directly beside `vodka.exe` on VODKA; override with `BBC_MODS_INI`). You can edit it while the game is closed:
 
 ```ini
 ; Mod Settings (pause menu > Mod Settings). 1 = on, 0 = off. Written by the game.
@@ -300,13 +303,13 @@ pub extern "C" fn bbc_mod_init(base: usize, tls_index: u32) {
 }
 ```
 
-and drop the `.dll` into `<launcher folder>\bin\mods\` (LARP) or `<launcher folder>\mods\` (VODKA).
+and drop the `.dll` into `<launcher folder>\bin\mods\` (LARP/JAXE) or `<launcher folder>\mods\` (VODKA).
 
 ---
 
 ## How It Works (Short Version)
 
-- **`loader/` (`xinput1_4.dll`)**: Forwards all XInput calls to `<System32>\xinput1_4.dll` and swaps only the host runner's (`larp.exe` or `vodka.exe`, skipping GUI wrappers like `vodka-launcher.exe`) IAT slot for `LoadLibraryExW` to detect the mapped title image, capture its static TLS index before redirection, and arm a one-shot entry trampoline that loads `bbc_mods.dll` (and `mods\*.dll`) right before the title executes its first instruction.
+- **`loader/` (`xinput1_4.dll`)**: Forwards all XInput calls to `<System32>\xinput1_4.dll` and swaps only the host runner's (`larp.exe`, `vodka.exe`, or `jaxe.exe`, skipping GUI wrappers like `vodka-launcher.exe`) IAT slot for `LoadLibraryExW` to detect the mapped title image, capture its static TLS index before redirection, and arm a one-shot entry trampoline that loads `bbc_mods.dll` (and `mods\*.dll`) right before the title executes its first instruction.
 - **`src/pause_entries.rs` & `src/native_screen.rs`**: Clones the stock Settings pause entry with the title's own widget clone routine (safely clearing shared lists to prevent double-frees), detects focus when launched, and populates native tabs, toggles, and choice sliders directly from registered mods.
 
 ## License

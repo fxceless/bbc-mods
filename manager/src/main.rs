@@ -33,6 +33,9 @@ const BACKUP_DIR: &str = "bbc-backup";
 const BACKUP_LIST: &str = "backup.json";
 const LOADER_DLL: &str = "xinput1_4.dll";
 const PAYLOAD_DLL: &str = "bbc_mods.dll";
+const JAXE_EXE: &str = "jaxe.exe";
+const JAXE_VERSION_FILE: &str = "version.txt";
+const JAXE_URL: &str = "https://git.gtahub.st/MrEikka/jaxe";
 const BUILT_IN_CATALOG: &str = include_str!("../catalog.json");
 const EMBED_RADIO_EDITOR_CMD: &[u8] = include_bytes!("../../mods/custom-radio/tools/Edit-Radio-Stations.cmd");
 const EMBED_RADIO_GUIDE_TXT: &[u8] = include_bytes!("../../mods/custom-radio/tools/HOW-TO-ADD-MUSIC.txt");
@@ -178,6 +181,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_language() -> String {
+    "original".to_owned()
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct Config {
     root: Option<PathBuf>,
@@ -187,9 +194,14 @@ struct Config {
     #[serde(default)]
     vodka_root: Option<PathBuf>,
     #[serde(default)]
+    jaxe_root: Option<PathBuf>,
+    #[serde(default)]
     game_dir: Option<PathBuf>,
     #[serde(default = "default_true")]
     auto_update_mods: bool,
+    /// Manager interface language: `"original"` (official English) or `"zh"` (Simplified Chinese).
+    #[serde(default = "default_language")]
+    language: String,
 }
 
 impl Default for Config {
@@ -199,8 +211,10 @@ impl Default for Config {
             start: None,
             larp_root: None,
             vodka_root: None,
+            jaxe_root: None,
             game_dir: None,
             auto_update_mods: true,
+            language: default_language(),
         }
     }
 }
@@ -289,6 +303,7 @@ fn launcher_exe_in(dir: &Path) -> Option<PathBuf> {
     named("larp.exe")
         .or_else(|| named(VODKA_EXE))
         .or_else(|| named(CNF_EXE))
+        .or_else(|| named(JAXE_EXE))
         .or_else(|| {
             exes.iter()
                 .filter(|p| {
@@ -324,6 +339,22 @@ fn is_vodka_layout(layout: &Layout) -> bool {
     layout.exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(VODKA_EXE))
 }
 
+fn is_jaxe_layout(layout: &Layout) -> bool {
+    layout.exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(JAXE_EXE))
+        || layout.home.join("jaxe.ini").is_file()
+}
+
+fn jaxe_version(layout: &Layout) -> Option<String> {
+    fs::read_to_string(layout.home.join(JAXE_VERSION_FILE))
+        .ok()
+        .map(|t| {
+            t.trim()
+                .trim_start_matches(|c| c == 'v' || c == 'V')
+                .to_owned()
+        })
+        .filter(|v| !v.is_empty())
+}
+
 fn vodka_version(layout: &Layout) -> Option<(u32, u32, u32)> {
     let text = fs::read_to_string(layout.home.join("CHANGELOG.md")).ok()?;
     for line in text.lines() {
@@ -357,7 +388,7 @@ fn normalise_root(picked: &Path) -> Result<PathBuf, String> {
     if find_layout(&p).is_some() {
         Ok(p)
     } else {
-        Err("That does not look like a LARP or VODKA folder. Pick the folder you play from (with \"bin\\larp.exe\" or \"vodka.exe\").".into())
+        Err("That does not look like a LARP, VODKA, or JAXE folder. Pick the folder you play from (with \"bin\\larp.exe\", \"bin\\jaxe.exe\", or \"vodka.exe\").".into())
     }
 }
 
@@ -458,6 +489,33 @@ fn check_launcher(layout: &Layout, cat: &Catalog) -> LauncherCheck {
     let shown = version.map(|(a, b, c)| format!("{a}.{b}.{c}"));
     let exe_name = layout.exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let has_universal = cat.universal.is_some();
+
+    if is_jaxe_layout(layout) {
+        let jv = jaxe_version(layout);
+        let label = jv.as_ref().map(|v| format!("JAXE v{v}")).unwrap_or_else(|| "JAXE".into());
+        if has_universal {
+            return LauncherCheck {
+                family: "JAXE".into(),
+                version: jv,
+                amd: false,
+                ok: true,
+                universal: true,
+                message: format!(
+                    "{label} found: universal mod support adds xinput1_4.dll + bbc_mods.dll without touching jaxe.exe, and the manager reads the game folder from jaxe.ini."
+                ),
+            };
+        }
+        return LauncherCheck {
+            family: "JAXE".into(),
+            version: jv,
+            amd: false,
+            ok: false,
+            universal: false,
+            message: format!(
+                "{label} found, but this manager has no universal mod package available yet — refresh online or install a universal DLL mod zip (.zip button below)."
+            ),
+        };
+    }
 
     if is_vodka_layout(layout) {
         let v_shown = vodka_version(layout).map(|(a, b, c)| format!("{a}.{b}.{c}"));
@@ -823,6 +881,7 @@ struct Status {
     launcher: Option<LauncherCheck>,
     larp_update: Option<LarpUpdateInfo>,
     auto_update_mods: bool,
+    language: String,
     manager_version: &'static str,
     manager_update_available: bool,
     /// True when `bin\larp.exe` itself has older compiled-in `bbc-mods` hooks (which causes the
@@ -1464,7 +1523,7 @@ fn detect_install(app: &App, layout: &Layout, cat: &Catalog) -> (Option<String>,
 }
 
 fn larp_update_for(layout: &Layout, rel: &LarpRelease) -> Option<LarpUpdateInfo> {
-    if is_vodka_layout(layout) {
+    if is_vodka_layout(layout) || is_jaxe_layout(layout) {
         return None;
     }
     let line = build_line(layout);
@@ -1514,7 +1573,39 @@ fn read_vodka_game_dir(layout: &Layout) -> Option<PathBuf> {
     mandy_areola_patcher::resolve_ttpf(&p).is_file().then_some(p)
 }
 
+fn read_jaxe_game_dir(layout: &Layout) -> Option<PathBuf> {
+    let raw = fs::read_to_string(layout.home.join("jaxe.ini")).ok()?;
+    let raw = raw.trim_start_matches('\u{feff}');
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=')
+            && key.trim().eq_ignore_ascii_case("GameDir")
+        {
+            let value = value.trim().trim_matches('"').trim();
+            if value.is_empty() {
+                return None;
+            }
+            let p = PathBuf::from(value);
+            if mandy_areola_patcher::resolve_ttpf(&p).is_file() {
+                return Some(p);
+            }
+            return None;
+        }
+    }
+    None
+}
+
 fn resolve_game_dir(config: &Config, layout: Option<&Layout>) -> Option<PathBuf> {
+    // JAXE keeps the game path in jaxe.ini; prefer it over any path saved for another family.
+    if let Some(l) = layout
+        && is_jaxe_layout(l)
+        && let Some(p) = read_jaxe_game_dir(l)
+    {
+        return Some(p);
+    }
     if let Some(p) = config.game_dir.as_ref()
         && mandy_areola_patcher::resolve_ttpf(p).is_file()
     {
@@ -1525,6 +1616,9 @@ fn resolve_game_dir(config: &Config, layout: Option<&Layout>) -> Option<PathBuf>
             return Some(p);
         }
         if let Some(p) = read_vodka_game_dir(l) {
+            return Some(p);
+        }
+        if let Some(p) = read_jaxe_game_dir(l) {
             return Some(p);
         }
     }
@@ -1658,6 +1752,12 @@ fn family_count(out: &[DetectedLauncher], family: &str) -> usize {
     out.iter().filter(|d| d.family == family).count()
 }
 
+fn scan_limits_reached(out: &[DetectedLauncher]) -> bool {
+    family_count(out, "LARP") >= MAX_DETECTED_PER_FAMILY
+        && family_count(out, "VODKA") >= MAX_DETECTED_PER_FAMILY
+        && family_count(out, "JAXE") >= MAX_DETECTED_PER_FAMILY
+}
+
 fn push_detected_launcher(
     out: &mut Vec<DetectedLauncher>,
     seen: &mut std::collections::HashSet<String>,
@@ -1677,6 +1777,9 @@ fn push_detected_launcher(
             None => "VODKA".into(),
         };
         ("VODKA".to_owned(), lbl)
+    } else if is_jaxe_layout(&layout) {
+        let lbl = jaxe_version(&layout).map(|v| format!("JAXE v{v}")).unwrap_or_else(|| "JAXE".into());
+        ("JAXE".to_owned(), lbl)
     } else {
         let line = build_line(&layout);
         let lbl = match larp_version(&line).or_else(|| version_in(&line)) {
@@ -1719,9 +1822,7 @@ fn scan_dir_for_launchers(
     if !base.is_dir() {
         return;
     }
-    if family_count(out, "LARP") >= MAX_DETECTED_PER_FAMILY
-        && family_count(out, "VODKA") >= MAX_DETECTED_PER_FAMILY
-    {
+    if scan_limits_reached(out) {
         return;
     }
     if find_layout(base).is_some() {
@@ -1744,9 +1845,7 @@ fn scan_dir_for_launchers(
         .collect();
     dirs.sort();
     for d in dirs {
-        if family_count(out, "LARP") >= MAX_DETECTED_PER_FAMILY
-            && family_count(out, "VODKA") >= MAX_DETECTED_PER_FAMILY
-        {
+        if scan_limits_reached(out) {
             break;
         }
         if find_layout(&d).is_some() {
@@ -1762,7 +1861,12 @@ fn discover_launchers(config: &Config) -> Vec<DetectedLauncher> {
     let mut seen = std::collections::HashSet::new();
     let active_root = config.root.as_deref();
 
-    for saved in [config.root.as_deref(), config.larp_root.as_deref(), config.vodka_root.as_deref()]
+    for saved in [
+        config.root.as_deref(),
+        config.larp_root.as_deref(),
+        config.vodka_root.as_deref(),
+        config.jaxe_root.as_deref(),
+    ]
         .into_iter()
         .flatten()
     {
@@ -1804,6 +1908,8 @@ fn remember_family_root(c: &mut Config, root: &Path) {
     if let Some(l) = find_layout(root) {
         if is_vodka_layout(&l) {
             c.vodka_root = Some(l.home);
+        } else if is_jaxe_layout(&l) {
+            c.jaxe_root = Some(l.home);
         } else {
             c.larp_root = Some(l.home);
         }
@@ -1820,8 +1926,9 @@ fn status(app: &App) -> Status {
     let root = layout.as_ref().map(|l| l.home.clone());
     let exe = layout.as_ref().map(|l| l.exe.clone());
     let legacy_compiled_exe = layout.as_ref().is_some_and(|l| {
-        cached_exe_has_compiled_in_mods(app, &l.exe)
-            || file_hash(app, &l.exe).is_some_and(|h| is_known_modded_exe(&catalog, &h))
+        !is_jaxe_layout(l)
+            && (cached_exe_has_compiled_in_mods(app, &l.exe)
+                || file_hash(app, &l.exe).is_some_and(|h| is_known_modded_exe(&catalog, &h)))
     });
     let (installed, install_mode, mut up_to_date) = layout
         .as_ref()
@@ -1850,6 +1957,7 @@ fn status(app: &App) -> Status {
         .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case("start.cmd")).cloned())
         .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case("series-x.cmd")).cloned())
         .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case(VODKA_LAUNCHER_EXE)).cloned())
+        .or_else(|| scripts.iter().find(|n| n.eq_ignore_ascii_case("jaxe Launcher.cmd")).cloned())
         .or_else(|| scripts.first().cloned());
     let larp_update = layout.as_ref().and_then(|l| larp_rel.as_ref().and_then(|r| larp_update_for(l, r)));
     let has_backup = root.as_ref().is_some_and(|r| r.join(BACKUP_DIR).join(BACKUP_LIST).is_file())
@@ -1872,6 +1980,7 @@ fn status(app: &App) -> Status {
         launcher: layout.as_ref().map(|l| check_launcher(l, &catalog)),
         larp_update,
         auto_update_mods: config.auto_update_mods,
+        language: config.language.clone(),
         manager_version: env!("CARGO_PKG_VERSION"),
         manager_update_available,
         legacy_compiled_exe,
@@ -3023,7 +3132,7 @@ async fn pick_folder(window: tauri::WebviewWindow, app: State<'_, App>) -> Resul
     let picked = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new()
             .set_parent(&window)
-            .set_title("Pick your LARP or VODKA launcher folder")
+            .set_title("Pick your LARP, VODKA, or JAXE launcher folder")
             .pick_folder()
     })
     .await
@@ -3077,6 +3186,21 @@ async fn set_auto_update_mods(app: State<'_, App>, on: bool) -> Result<Status, S
     c.auto_update_mods = on;
     save_config(&c)?;
     drop(c);
+    Ok(status(&app))
+}
+
+#[tauri::command]
+async fn set_language(app: State<'_, App>, language: String) -> Result<Status, String> {
+    let normalized = match language.trim().to_ascii_lowercase().as_str() {
+        "original" | "en" | "english" => "original",
+        "zh" | "zh-cn" | "chinese" => "zh",
+        _ => return Err("Unknown manager language. Use \"original\" or \"zh\".".into()),
+    };
+    {
+        let mut c = app.config.lock().unwrap();
+        c.language = normalized.to_owned();
+        save_config(&c)?;
+    }
     Ok(status(&app))
 }
 
@@ -3717,6 +3841,18 @@ async fn open_vodka_releases(window: tauri::WebviewWindow) -> Result<(), String>
 }
 
 #[tauri::command]
+async fn open_jaxe(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
+    std::process::Command::new("explorer")
+        .arg(JAXE_URL)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn open_releases(window: tauri::WebviewWindow) -> Result<(), String> {
     if !window.is_focused().unwrap_or(false) {
         return Ok(());
@@ -3756,6 +3892,7 @@ fn main() {
             check_larp_update,
             update_larp,
             set_auto_update_mods,
+            set_language,
             update_manager,
             pick_folder,
             select_launcher,
@@ -3781,7 +3918,8 @@ fn main() {
             restore_pester_patch,
             open_releases,
             open_larp_releases,
-            open_vodka_releases
+            open_vodka_releases,
+            open_jaxe
         ])
         .run(tauri::generate_context!())
         .expect("the manager window could not start");
@@ -4516,5 +4654,96 @@ mod tests {
         assert!(!ok_on);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn jaxe_layout_universal_check_and_game_dir_are_recognized() {
+        let base = std::env::temp_dir().join(format!("bbc-mm-jaxe-universal-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let jaxe = base.join("jaxe-amd");
+        let game = base.join("GTA 6");
+        fs::create_dir_all(jaxe.join("bin").join("mods")).unwrap();
+        fs::write(jaxe.join("bin").join("jaxe.exe"), b"JAXE").unwrap();
+        fs::write(jaxe.join("bin").join("xinput1_4.dll"), b"JAXE_LOADER").unwrap();
+        fs::write(jaxe.join("bin").join("bbc_mods.dll"), b"JAXE_PAYLOAD").unwrap();
+        for (name, bytes) in [
+            ("custom_radio.dll", b"RADIO".as_slice()),
+            ("chainsaw.dll", b"CHAINSAW".as_slice()),
+            ("vi_body.dll", b"VI_BODY".as_slice()),
+        ] {
+            fs::write(jaxe.join("bin").join("mods").join(name), bytes).unwrap();
+        }
+        for pack in BUNDLED_INTIMACY_PACKS {
+            let p = jaxe.join("mods").join("intimacy").join("packs").join(pack);
+            fs::create_dir_all(&p).unwrap();
+            fs::write(p.join("pack.json"), "{}").unwrap();
+        }
+        fs::write(jaxe.join("version.txt"), "2026.12.15.1\n").unwrap();
+        fs::create_dir_all(game.join("data").join("ttdb").join("peds")).unwrap();
+        fs::write(game.join("data").join("ttdb").join("peds").join("ttdb_peds_1_3.ttpf"), b"TTPF").unwrap();
+        fs::write(
+            jaxe.join("jaxe.ini"),
+            format!("GameDir={}\r\nUpscaleQuality=Native\r\n", game.display()),
+        )
+        .unwrap();
+
+        let layout = find_layout(&jaxe).expect("JAXE layout");
+        assert!(is_jaxe_layout(&layout));
+        assert_eq!(normalise_root(&jaxe).unwrap(), jaxe);
+        assert_eq!(jaxe_version(&layout).as_deref(), Some("2026.12.15.1"));
+        assert_eq!(read_jaxe_game_dir(&layout), Some(game.clone()));
+        assert_eq!(resolve_game_dir(&Config::default(), Some(&layout)), Some(game.clone()));
+
+        let mut no_universal_catalog = built_in_catalog();
+        no_universal_catalog.universal = None;
+        let no_universal = check_launcher(&layout, &no_universal_catalog);
+        assert_eq!(no_universal.family, "JAXE");
+        assert_eq!(no_universal.version.as_deref(), Some("2026.12.15.1"));
+        assert!(!no_universal.ok);
+        assert!(!no_universal.universal);
+        assert_eq!(
+            no_universal.message,
+            "JAXE v2026.12.15.1 found, but this manager has no universal mod package available yet — refresh online or install a universal DLL mod zip (.zip button below)."
+        );
+
+        let mut plugins = BTreeMap::new();
+        for rel in ["mods/custom_radio.dll", "mods/chainsaw.dll", "mods/vi_body.dll"] {
+            plugins.insert(rel.to_owned(), sha256_file(&layout.dir.join(rel)).unwrap());
+        }
+        let mut cat = built_in_catalog();
+        cat.universal = Some(UniversalPackage {
+            file: "bbc-mods-universal-test.zip".into(),
+            sha256: "test".into(),
+            size: 1,
+            loader_sha256: sha256_file(&layout.loader_dll()).unwrap(),
+            payload_sha256: sha256_file(&layout.payload_dll()).unwrap(),
+            plugins,
+            previous: vec![],
+        });
+        let check = check_launcher(&layout, &cat);
+        assert_eq!(check.family, "JAXE");
+        assert_eq!(check.version.as_deref(), Some("2026.12.15.1"));
+        assert!(check.ok);
+        assert!(check.universal);
+        assert_eq!(
+            check.message,
+            "JAXE v2026.12.15.1 found: universal mod support adds xinput1_4.dll + bbc_mods.dll without touching jaxe.exe, and the manager reads the game folder from jaxe.ini."
+        );
+
+        let app = App {
+            config: Mutex::new(Config::default()),
+            catalog: Mutex::new((cat.clone(), "test")),
+            larp_release: Mutex::new(None),
+            hashes: Mutex::new(HashMap::new()),
+            compiled_mods: Mutex::new(HashMap::new()),
+            mandy_patch: Mutex::new(None),
+            pester_patch: Mutex::new(None),
+            busy: Mutex::new(false),
+        };
+        let (version, mode, up_to_date) = detect_install(&app, &layout, &cat);
+        assert_eq!(version.as_deref(), Some(cat.version.as_str()));
+        assert_eq!(mode, Some("universal"));
+        assert!(up_to_date, "JAXE universal install should be current");
+        fs::remove_dir_all(&base).unwrap();
     }
 }

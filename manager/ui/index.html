@@ -38,19 +38,19 @@
   <header class="titlebar" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
       <span class="logo" data-tauri-drag-region>BBC</span>
-      <span class="title" data-tauri-drag-region>MOD MANAGER</span>
+      <span class="title" data-tauri-drag-region data-i18n="MOD MANAGER">MOD MANAGER</span>
     </div>
     <div class="win">
-      <button id="win-min" title="Minimize" tabindex="-1">&#x2015;</button>
-      <button id="win-close" title="Close" tabindex="-1">&#x2715;</button>
+      <button id="win-min" title="Minimize" aria-label="Minimize" data-i18n-title="Minimize" data-i18n-aria="Minimize" tabindex="-1">&#x2015;</button>
+      <button id="win-close" title="Close" aria-label="Close" data-i18n-title="Close" data-i18n-aria="Close" tabindex="-1">&#x2715;</button>
     </div>
   </header>
 
   <nav class="tabs" id="tabs">
     <span class="bumper">Q</span>
-    <button data-tab="mods">Mods</button>
-    <button data-tab="install">Install</button>
-    <button data-tab="settings">Settings</button>
+    <button data-tab="mods" data-i18n="Mods">Mods</button>
+    <button data-tab="install" data-i18n="Install">Install</button>
+    <button data-tab="settings" data-i18n="Settings">Settings</button>
     <span class="bumper">E</span>
     <div class="chip" id="chip"></div>
   </nav>
@@ -72,48 +72,49 @@
         <div class="step" id="step1">
           <div class="num">1</div>
           <div class="body">
-            <h2>Your launcher folder</h2>
+            <h2 data-i18n="Your launcher folder">Your launcher folder</h2>
             <div class="launcher-switch" id="launcher-switch">
               <button class="pill-btn" id="btn-use-larp">LARP</button>
               <button class="pill-btn" id="btn-use-vodka">VODKA</button>
+              <button class="pill-btn" id="btn-use-jaxe">JAXE</button>
             </div>
-            <p class="path" id="root-path">Not picked yet</p>
+            <p class="path" id="root-path" data-i18n="Not picked yet">Not picked yet</p>
             <div class="launcher-detected" id="launcher-detected" hidden></div>
             <p class="state" id="larp-state" hidden></p>
-            <p class="hint">Pick either a <b>LARP</b> (<b>bin\larp.exe</b>) or <b>VODKA</b> (<b>vodka.exe</b>) folder. No launcher yet? <button class="link" id="btn-getlarp2">Get LARP</button> &middot; <button class="link" id="btn-getvodka">Get VODKA</button></p>
+            <p class="hint"><span data-i18n-html="Pick a &lt;b&gt;LARP&lt;/b&gt; (&lt;b&gt;bin\larp.exe&lt;/b&gt;), &lt;b&gt;VODKA&lt;/b&gt; (&lt;b&gt;vodka.exe&lt;/b&gt;), or &lt;b&gt;JAXE&lt;/b&gt; (&lt;b&gt;bin\jaxe.exe&lt;/b&gt;) folder. No launcher yet?">Pick a <b>LARP</b> (<b>bin\larp.exe</b>), <b>VODKA</b> (<b>vodka.exe</b>), or <b>JAXE</b> (<b>bin\jaxe.exe</b>) folder. No launcher yet?</span> <button class="link" id="btn-getlarp2" data-i18n="Get LARP">Get LARP</button> <span aria-hidden="true">&middot;</span> <button class="link" id="btn-getvodka" data-i18n="Get VODKA">Get VODKA</button> <span aria-hidden="true">&middot;</span> <button class="link" id="btn-getjaxe" data-i18n="Get JAXE">Get JAXE</button></p>
           </div>
           <div class="step-btns">
-            <button class="btn row-btn" id="btn-update-larp" hidden>Update LARP</button>
-            <button class="btn row-btn" id="btn-pick">Browse</button>
+            <button class="btn row-btn" id="btn-update-larp" data-i18n="Update LARP" hidden>Update LARP</button>
+            <button class="btn row-btn" id="btn-pick" data-i18n="Browse">Browse</button>
           </div>
         </div>
         <div class="step" id="step2">
           <div class="num">2</div>
           <div class="body">
-            <h2>Mod support</h2>
+            <h2 data-i18n="Mod support">Mod support</h2>
             <p class="state" id="install-state"></p>
             <div class="progress" id="progress" hidden><div class="bar" id="bar"></div><span id="progress-text"></span></div>
             <p class="hint" id="install-hint"></p>
-            <button class="btn" id="btn-getlarp" hidden>Get LARP</button>
-            <button class="link" id="btn-zip" hidden>Manual install (.zip)</button>
+            <button class="btn" id="btn-getlarp" data-i18n="Get LARP" hidden>Get LARP</button>
+            <button class="link" id="btn-zip" data-i18n="Manual install (.zip)" hidden>Manual install (.zip)</button>
           </div>
-          <button class="btn big row-btn" id="btn-install">Install</button>
+          <button class="btn big row-btn" id="btn-install" data-i18n="Install">Install</button>
         </div>
         <div class="step" id="step3">
           <div class="num">3</div>
           <div class="body">
-            <h2>Pick your mods</h2>
-            <p class="hint">Switch mods on and off here, or in game: pause menu &rsaquo; <b>Mod Settings</b>.</p>
+            <h2 data-i18n="Pick your mods">Pick your mods</h2>
+            <p class="hint" data-i18n-html="Switch mods on and off here, or in game: pause menu › &lt;b&gt;Mod Settings&lt;/b&gt;.">Switch mods on and off here, or in game: pause menu &rsaquo; <b>Mod Settings</b>.</p>
           </div>
-          <button class="btn row-btn" id="btn-gomods">Go to mods</button>
+          <button class="btn row-btn" id="btn-gomods" data-i18n="Go to mods">Go to mods</button>
         </div>
         <div class="step danger" id="step4">
           <div class="num">&#x21ba;</div>
           <div class="body">
-            <h2>Remove mod support</h2>
-            <p class="hint">Removes installed mod DLLs (or restores backed-up launcher files). Your mod choices in mods.ini and custom-radios stay untouched.</p>
+            <h2 data-i18n="Remove mod support">Remove mod support</h2>
+            <p class="hint" data-i18n="Removes installed mod DLLs (or restores backed-up launcher files). Your mod choices in mods.ini and custom-radios stay untouched.">Removes installed mod DLLs (or restores backed-up launcher files). Your mod choices in mods.ini and custom-radios stay untouched.</p>
           </div>
-          <button class="btn row-btn" id="btn-restore">Restore</button>
+          <button class="btn row-btn" id="btn-restore" data-i18n="Restore">Restore</button>
         </div>
       </div>
     </section>
@@ -131,7 +132,7 @@
 
   <footer>
     <div class="hints" id="hints"></div>
-    <button class="play" id="btn-play"><span>Play</span></button>
+    <button class="play" id="btn-play"><span data-i18n="Play">Play</span></button>
   </footer>
 
   <div class="banner" id="banner" hidden>
@@ -146,12 +147,13 @@
       <h3 id="modal-title"></h3>
       <p id="modal-text"></p>
       <div class="actions">
-        <button class="btn" id="modal-no">Cancel</button>
-        <button class="btn primary" id="modal-yes">OK</button>
+        <button class="btn" id="modal-no" data-i18n="Cancel">Cancel</button>
+        <button class="btn primary" id="modal-yes" data-i18n="OK">OK</button>
       </div>
     </div>
   </div>
 
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
