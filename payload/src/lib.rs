@@ -146,6 +146,137 @@ pub unsafe extern "C" fn bbc_sdk_log(utf8_ptr: *const u8, utf8_len: usize) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Settings query API for external menu hosts (e.g. the Kerosene "BBC Mod Menu" addon).
+// Stable C-ABI, version 1: fixed-size NUL-padded UTF-8 buffers, nothing allocated across the
+// boundary. Reads and writes go through the same `bbc_mods::switches` state the Pause Menu >
+// Mod Settings screen uses, so a change made here applies at once and is saved to `mods.ini`.
+
+/// Longest `key` string a row can carry (including the NUL).
+pub const BBC_SETTINGS_KEY_MAX: usize = 64;
+/// Longest `label` string a row can carry (including the NUL).
+pub const BBC_SETTINGS_LABEL_MAX: usize = 64;
+/// Longest `help` string a row can carry (including the NUL).
+pub const BBC_SETTINGS_HELP_MAX: usize = 160;
+/// Longest `group` (mod name) string a row can carry (including the NUL).
+pub const BBC_SETTINGS_GROUP_MAX: usize = 32;
+/// Most values one selector row reports.
+pub const BBC_SETTINGS_CHOICES_MAX: usize = 8;
+/// Longest one selector value string can carry (including the NUL).
+pub const BBC_SETTINGS_CHOICE_LABEL_MAX: usize = 48;
+
+/// One Mod Settings row (an on/off switch or a multi-value selector), as seen by an external menu.
+#[repr(C)]
+pub struct BbcSettingsRow {
+    /// `0` = on/off switch, `1` = multi-value selector.
+    pub kind: i32,
+    /// Switch: its value now (`0`/`1`). Selector: the index of its value now.
+    pub value: i32,
+    /// How many values the selector offers (`0` for a switch).
+    pub choice_count: i32,
+    /// The mod's display name (UTF-8, NUL-padded).
+    pub group: [u8; BBC_SETTINGS_GROUP_MAX],
+    /// The unique settings key (UTF-8, NUL-padded).
+    pub key: [u8; BBC_SETTINGS_KEY_MAX],
+    /// The row's label (UTF-8, NUL-padded).
+    pub label: [u8; BBC_SETTINGS_LABEL_MAX],
+    /// One line of help (UTF-8, NUL-padded).
+    pub help: [u8; BBC_SETTINGS_HELP_MAX],
+    /// The selector's value labels in order (UTF-8, NUL-padded); unused for a switch.
+    pub choices: [[u8; BBC_SETTINGS_CHOICE_LABEL_MAX]; BBC_SETTINGS_CHOICES_MAX],
+}
+
+fn copy_field(dst: &mut [u8], s: &str) {
+    for b in dst.iter_mut() {
+        *b = 0;
+    }
+    let n = s.len().min(dst.len().saturating_sub(1));
+    dst[..n].copy_from_slice(&s.as_bytes()[..n]);
+}
+
+fn c_str<'a>(p: *const c_char) -> Option<&'a str> {
+    if p.is_null() {
+        return None;
+    }
+    unsafe { CStr::from_ptr(p) }.to_str().ok()
+}
+
+/// Fills `out` with up to `capacity` settings rows and returns the total row count. Pass
+/// `out = NULL` (or `capacity <= 0`) to only get the count. Rows arrive in Mod Settings order:
+/// per mod, its switches first, then its selectors.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_settings_scan(out: *mut BbcSettingsRow, capacity: i32) -> i32 {
+    let tabs = bbc_mods::switches::tabs();
+    let total: usize = tabs.iter().map(|(_, s, c)| s.len() + c.len()).sum();
+    if out.is_null() || capacity <= 0 {
+        return total as i32;
+    }
+    let cap = (capacity as usize).min(total);
+    unsafe {
+        std::ptr::write_bytes(out, 0, cap);
+        let rows = std::slice::from_raw_parts_mut(out, cap);
+        let mut i = 0usize;
+        'tabs: for (group, switches, choices) in &tabs {
+            for s in switches {
+                if i >= cap {
+                    break 'tabs;
+                }
+                let r = &mut rows[i];
+                r.kind = 0;
+                r.value = i32::from(s.get());
+                copy_field(&mut r.group, group);
+                copy_field(&mut r.key, s.key);
+                copy_field(&mut r.label, s.label);
+                copy_field(&mut r.help, s.help);
+                i += 1;
+            }
+            for c in choices {
+                if i >= cap {
+                    break 'tabs;
+                }
+                let r = &mut rows[i];
+                r.kind = 1;
+                let values = c.values();
+                r.value = c.get() as i32;
+                r.choice_count = values.len().min(BBC_SETTINGS_CHOICES_MAX) as i32;
+                copy_field(&mut r.group, group);
+                copy_field(&mut r.key, c.key);
+                copy_field(&mut r.label, c.label);
+                copy_field(&mut r.help, c.help);
+                for (j, v) in values.iter().take(BBC_SETTINGS_CHOICES_MAX).enumerate() {
+                    copy_field(&mut r.choices[j], v);
+                }
+                i += 1;
+            }
+        }
+    }
+    total as i32
+}
+
+/// Sets a switch by key (see `bbc_settings_scan`): `value` `0` is off, anything else is on.
+/// Returns `1` when applied, `0` when the key is unknown. The mod reacts at once and the new
+/// value is saved to `mods.ini`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_settings_set(key: *const c_char, value: i32) -> i32 {
+    let Some(k) = c_str(key) else {
+        return 0;
+    };
+    i32::from(bbc_mods::switches::set(k, value != 0))
+}
+
+/// Sets a selector row by key to `index` (see `bbc_settings_scan`). Returns `1` when applied,
+/// `0` when the key is unknown or the index does not exist.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bbc_settings_set_choice(key: *const c_char, index: i32) -> i32 {
+    let Some(k) = c_str(key) else {
+        return 0;
+    };
+    if index < 0 {
+        return 0;
+    }
+    i32::from(bbc_mods::switches::set_choice(k, index as usize))
+}
+
 fn init_logging() {
     let log_dir = std::env::current_exe()
         .ok()
