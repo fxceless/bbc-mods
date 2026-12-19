@@ -273,7 +273,7 @@ pub(crate) struct PairedLapMove {
 
 const LAP_DANCE_MOVES: &[PairedLapMove] = &[
     PairedLapMove {
-        label: "Front Lap Dance",
+        label: "正面膝上舞",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "loop_front_1m_1f_ped_00",
         clip_male: "loop_front_1m_1f_ped_01",
@@ -283,7 +283,7 @@ const LAP_DANCE_MOVES: &[PairedLapMove] = &[
         female_dyaw_deg: 179.3,
     },
     PairedLapMove {
-        label: "Front Tease Flourish",
+        label: "正面挑逗花式",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "flourish_front_1_1m_1f_ped_00",
         clip_male: "flourish_front_1_1m_1f_ped_01",
@@ -293,7 +293,7 @@ const LAP_DANCE_MOVES: &[PairedLapMove] = &[
         female_dyaw_deg: 179.3,
     },
     PairedLapMove {
-        label: "Rear Lap Grind",
+        label: "背面膝上磨蹭",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "loop_rear_1m_1f_ped_00",
         clip_male: "loop_rear_1m_1f_ped_01",
@@ -303,7 +303,7 @@ const LAP_DANCE_MOVES: &[PairedLapMove] = &[
         female_dyaw_deg: 4.8,
     },
     PairedLapMove {
-        label: "Rear Twerk Flourish",
+        label: "背面电臀花式",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "flourish_rear_1_1m_1f_ped_00",
         clip_male: "flourish_rear_1_1m_1f_ped_01",
@@ -313,7 +313,7 @@ const LAP_DANCE_MOVES: &[PairedLapMove] = &[
         female_dyaw_deg: 4.8,
     },
     PairedLapMove {
-        label: "On-Top Straddle",
+        label: "上位跨坐",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "loop_top_1m_1f_ped_00",
         clip_male: "loop_top_1m_1f_ped_01",
@@ -323,7 +323,7 @@ const LAP_DANCE_MOVES: &[PairedLapMove] = &[
         female_dyaw_deg: -127.7,
     },
     PairedLapMove {
-        label: "On-Top Flourish",
+        label: "上位花式",
         dict: "scripted@non_interactive_events@club@delights@private_dance@dancer_private_dance",
         clip_female: "flourish_top_1_1m_1f_ped_00",
         clip_male: "flourish_top_1_1m_1f_ped_01",
@@ -333,7 +333,7 @@ const LAP_DANCE_MOVES: &[PairedLapMove] = &[
         female_dyaw_deg: -127.7,
     },
     PairedLapMove {
-        label: "VIP Hands-On Tease",
+        label: "VIP 上手挑逗",
         dict: "scripted@non_interactive_events@club@vip@hangout@handsy",
         clip_female: "handsy_sitting_loop_ped_00",
         clip_male: "handsy_sitting_loop_ped_01",
@@ -1632,9 +1632,9 @@ fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str,
         let total = st.shift_tips_usd + st.shift_dances_usd;
         if show_summary {
             undress::request_toast(
-                "SHIFT COMPLETE",
+                "班次结束",
                 &format!(
-                    "Clocked out! Earned ${total} (${} tips, {} dances, {} VIP)",
+                    "已下班！共赚 ${total}（小费 ${}，{} 支舞，{} 次 VIP）",
                     st.shift_tips_usd, st.shift_dances_count, st.shift_vip_count
                 ),
                 4.5,
@@ -1735,7 +1735,7 @@ pub fn on_scene_stopped(user_exit: bool) {
         let rate = venue.vip_happy_ending_usd;
         st.shift_dances_usd = st.shift_dances_usd.saturating_add(rate);
         st.shift_vip_count = st.shift_vip_count.saturating_add(1);
-        queue_payout(&mut st, rate, "VIP PAYOUT", false);
+        queue_payout(&mut st, rate, "VIP 报酬", false);
         tracing::info!(
             "intimacy[club]: VIP Happy Ending finished (user_exit={user_exit}, elapsed={elapsed_ms}ms) -> crediting +${rate} real Wallet cash"
         );
@@ -1753,14 +1753,14 @@ pub fn on_scene_stopped(user_exit: bool) {
         st.client_agreed_vip_upfront = false;
         set_desired_objective(
             &mut st,
-            Some("You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. Press [Y/E] to ~COLOR_MISSION_SIDE~leave the booth~s~ and return to the club floor."),
+            Some("你在 ~COLOR_MISSION_SIDE~私人 VIP 包厢~s~ 里。按 [Y/E] ~COLOR_MISSION_SIDE~离开包厢~s~ 回到俱乐部大厅。"),
         );
     } else {
         release_client_inner(&mut st, true, now);
         st.phase = ClubPhase::OnShiftFloor;
         set_desired_objective(
             &mut st,
-            Some("Work the ~COLOR_MISSION_SIDE~stage pole~s~ for tips or invite a patron to a ~COLOR_MISSION_SIDE~private dance~s~."),
+            Some("在 ~COLOR_MISSION_SIDE~舞台钢管~s~ 上表演赚小费，或邀请客人跳 ~COLOR_MISSION_SIDE~私人舞~s~。"),
         );
     }
     HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -1880,12 +1880,12 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                             .map_or("The Jack of Hearts", |v| v.name);
                         set_desired_objective(
                             &mut st,
-                            Some("Jump onto the ~COLOR_MISSION_SIDE~stage~s~ to work the pole for tips, or invite a patron to a ~COLOR_MISSION_SIDE~private dance~s~."),
+                            Some("跳上 ~COLOR_MISSION_SIDE~舞台~s~ 跳钢管舞赚小费，或邀请客人跳 ~COLOR_MISSION_SIDE~私人舞~s~。"),
                         );
                         undress::request_toast(
-                            "SHIFT STARTED",
+                            "班次开始",
                             &format!(
-                                "Clocked in at {vname}! Jump up on stage to work the poles, or approach a guy for a private dance."
+                                "已在 {vname} 打卡上班！跳上舞台跳钢管舞，或找个人跳私人舞。"
                             ),
                             4.5,
                         );
@@ -2004,8 +2004,8 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                                     VIP_BOOTH_SCAN_RADIUS_M
                                 );
                                 undress::request_toast(
-                                    "VIP BOOTH",
-                                    "No private VIP booth seat found nearby right now.",
+                                    "VIP 包厢",
+                                    "附近现在找不到空的私人 VIP 包厢座位。",
                                     3.5,
                                 );
                                 release_client_inner(&mut st, false, now);
@@ -2057,7 +2057,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                                     st.phase = ClubPhase::InVipBoothIdle;
                                     set_desired_objective(
                                         &mut st,
-                                        Some("You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. Press [Y/E] to ~COLOR_MISSION_SIDE~leave the booth~s~ and return to the club floor."),
+                                        Some("你在 ~COLOR_MISSION_SIDE~私人 VIP 包厢~s~ 里。按 [Y/E] ~COLOR_MISSION_SIDE~离开包厢~s~ 回到俱乐部大厅。"),
                                     );
                                 } else {
                                     release_client_inner(&mut st, false, now);
@@ -2078,18 +2078,18 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                         match st.lap_strip {
                             LapStripStage::TopOff => {
                                 undress::request_strip(player, StripLevel::Top, true);
-                                undress::request_toast("VIP TEASE", "Top removed!", 2.5);
+                                undress::request_toast("VIP 挑逗", "上衣已脱下！", 2.5);
                             }
                             LapStripStage::FullNude => {
                                 undress::request_strip(player, StripLevel::Full, true);
-                                undress::request_toast("VIP TEASE", "Fully nude!", 2.5);
+                                undress::request_toast("VIP 挑逗", "全身赤裸！", 2.5);
                             }
                             LapStripStage::ShiftOutfit => {
                                 undress::request_restore_ped(player);
                                 if st.shift_outfit == ShiftOutfit::StageLingerie {
                                     st.pending_reapply_shift_outfit_at_ms = now.saturating_add(500);
                                 }
-                                undress::request_toast("VIP TEASE", "Stage outfit restored", 2.5);
+                                undress::request_toast("VIP 挑逗", "舞台服装已恢复", 2.5);
                             }
                         }
                         st.phase = ClubPhase::LapDancing;
@@ -2255,7 +2255,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                 st.next_tip_ms = now.saturating_add(5_000);
                 set_desired_objective(
                     &mut st,
-                    Some("Perform on the ~COLOR_MISSION_SIDE~stage pole~s~ to hype the crowd and earn ~COLOR_MONEY~cash tips~s~."),
+                    Some("在 ~COLOR_MISSION_SIDE~舞台钢管~s~ 上表演来带动全场气氛，赚取 ~COLOR_MONEY~现金小费~s~。"),
                 );
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
                 tracing::info!(
@@ -2381,7 +2381,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                     let tip = compute_stage_tip_usd(st.stage_hype, watching, outfit_stage);
                     st.shift_tips_usd = st.shift_tips_usd.saturating_add(tip);
                     queue_stage_make_it_rain_burst(&mut st, pole_pos, floor_z);
-                    queue_payout(&mut st, tip, "STAGE TIP", true);
+                    queue_payout(&mut st, tip, "舞台小费", true);
                 }
             }
             if !st.crowd.is_empty() || !st.ptfx_loaded {
@@ -2395,7 +2395,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
             release_crowd_inner(&mut st);
             set_desired_objective(
                 &mut st,
-                Some("Work the ~COLOR_MISSION_SIDE~stage pole~s~ for tips or invite a patron to a ~COLOR_MISSION_SIDE~private dance~s~."),
+                Some("在 ~COLOR_MISSION_SIDE~舞台钢管~s~ 上表演赚小费，或邀请客人跳 ~COLOR_MISSION_SIDE~私人舞~s~。"),
             );
         }
     }
@@ -2427,13 +2427,13 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                     st.phase = ClubPhase::ClockInModal;
                     crate::native_ui::open_club_clockin_modal(venue.name);
                 }
-                set_desired_prompts(&mut st, Some("Dance on Pole"), Some("Clock In (Strip Club)"), None);
+                set_desired_prompts(&mut st, Some("跳钢管舞"), Some("打卡上班（脱衣舞俱乐部）"), None);
             } else {
                 if p_primary {
                     st.phase = ClubPhase::ClockInModal;
                     crate::native_ui::open_club_clockin_modal(venue.name);
                 }
-                set_desired_prompts(&mut st, Some("Clock In at Jack of Hearts"), None, None);
+                set_desired_prompts(&mut st, Some("在 Jack of Hearts 打卡上班"), None, None);
             }
         }
         ClubPhase::ClockInModal
@@ -2465,7 +2465,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                     let _ = crate::escort::request_start_nearby_pole_dance();
                     return;
                 }
-                set_desired_prompts(&mut st, Some("Perform on Stage Pole"), None, Some("Clock Out"));
+                set_desired_prompts(&mut st, Some("在舞台钢管上表演"), None, Some("打卡下班"));
             } else if let Some((patron_ped, _, _)) = st.nearby_patron {
                 if p_primary {
                     st.client_ped = patron_ped;
@@ -2475,9 +2475,9 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                         venue.vip_happy_ending_usd,
                     );
                 }
-                set_desired_prompts(&mut st, Some("Offer Private Dance"), None, Some("Clock Out"));
+                set_desired_prompts(&mut st, Some("提供私人舞"), None, Some("打卡下班"));
             } else {
-                set_desired_prompts(&mut st, None, None, Some("Clock Out"));
+                set_desired_prompts(&mut st, None, None, Some("打卡下班"));
             }
         }
         ClubPhase::InVipBoothIdle => {
@@ -2499,7 +2499,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                     st.phase = ClubPhase::OnShiftFloor;
                     set_desired_objective(
                         &mut st,
-                        Some("Work the ~COLOR_MISSION_SIDE~stage pole~s~ for tips or invite a patron to a ~COLOR_MISSION_SIDE~private dance~s~."),
+                        Some("在 ~COLOR_MISSION_SIDE~舞台钢管~s~ 上表演赚小费，或邀请客人跳 ~COLOR_MISSION_SIDE~私人舞~s~。"),
                     );
                 }
                 return;
@@ -2519,9 +2519,9 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
             }
             set_desired_prompts(
                 &mut st,
-                Some("Leave Private Booth"),
-                can_repeat.then_some("Another Private Dance"),
-                Some("Clock Out"),
+                Some("离开私人包厢"),
+                can_repeat.then_some("再来一支私人舞"),
+                Some("打卡下班"),
             );
         }
         ClubPhase::LapDancing => {
@@ -2533,14 +2533,14 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                     st.phase = ClubPhase::InVipBoothIdle;
                     set_desired_objective(
                         &mut st,
-                        Some("You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. Press [Y/E] to ~COLOR_MISSION_SIDE~leave the booth~s~ and return to the club floor."),
+                        Some("你在 ~COLOR_MISSION_SIDE~私人 VIP 包厢~s~ 里。按 [Y/E] ~COLOR_MISSION_SIDE~离开包厢~s~ 回到俱乐部大厅。"),
                     );
                 } else {
                     release_client_inner(&mut st, false, now);
                     st.phase = ClubPhase::OnShiftFloor;
                     set_desired_objective(
                         &mut st,
-                        Some("Work the ~COLOR_MISSION_SIDE~stage pole~s~ for tips or invite a patron to a ~COLOR_MISSION_SIDE~private dance~s~."),
+                        Some("在 ~COLOR_MISSION_SIDE~舞台钢管~s~ 上表演赚小费，或邀请客人跳 ~COLOR_MISSION_SIDE~私人舞~s~。"),
                     );
                 }
                 return;
@@ -2567,9 +2567,9 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                 // Open native VIP Booth Upsell / Strip modal!
                 st.phase = ClubPhase::UpsellModal;
                 let strip_lbl = match st.lap_strip {
-                    LapStripStage::ShiftOutfit => "Strip Top (Topless)",
-                    LapStripStage::TopOff => "Strip Completely Nude",
-                    LapStripStage::FullNude => "Restore Stage Outfit",
+                    LapStripStage::ShiftOutfit => "脱掉上衣（上身赤裸）",
+                    LapStripStage::TopOff => "全部脱光",
+                    LapStripStage::FullNude => "恢复舞台服装",
                 };
                 crate::native_ui::open_club_upsell_modal(venue.upsell_bonus_usd, strip_lbl);
             } else if p_cancel {
@@ -2581,7 +2581,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                     let rate = venue.lap_dance_usd;
                     st.shift_dances_usd = st.shift_dances_usd.saturating_add(rate);
                     st.shift_dances_count = st.shift_dances_count.saturating_add(1);
-                    queue_payout(&mut st, rate, "LAP DANCE PAYOUT", false);
+                    queue_payout(&mut st, rate, "膝上舞报酬", false);
                 }
                 if st.lap_strip != LapStripStage::ShiftOutfit {
                     st.lap_strip = LapStripStage::ShiftOutfit;
@@ -2594,14 +2594,14 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
                     st.phase = ClubPhase::InVipBoothIdle;
                     set_desired_objective(
                         &mut st,
-                        Some("You're in the ~COLOR_MISSION_SIDE~private VIP booth~s~. Press [Y/E] to ~COLOR_MISSION_SIDE~leave the booth~s~ and return to the club floor."),
+                        Some("你在 ~COLOR_MISSION_SIDE~私人 VIP 包厢~s~ 里。按 [Y/E] ~COLOR_MISSION_SIDE~离开包厢~s~ 回到俱乐部大厅。"),
                     );
                 } else {
                     release_client_inner(&mut st, true, now);
                     st.phase = ClubPhase::OnShiftFloor;
                     set_desired_objective(
                         &mut st,
-                        Some("Work the ~COLOR_MISSION_SIDE~stage pole~s~ for tips or invite a patron to a ~COLOR_MISSION_SIDE~private dance~s~."),
+                        Some("在 ~COLOR_MISSION_SIDE~舞台钢管~s~ 上表演赚小费，或邀请客人跳 ~COLOR_MISSION_SIDE~私人舞~s~。"),
                     );
                 }
                 return;
@@ -2609,9 +2609,9 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool) 
 
             set_desired_prompts(
                 &mut st,
-                Some("Next Lap Move"),
-                Some("VIP Happy Ending / Strip"),
-                Some("Finish Dance (+$150)"),
+                Some("下一个膝上舞动作"),
+                Some("VIP 全套服务 / 脱衣"),
+                Some("结束舞蹈 (+$150)"),
             );
         }
     }
@@ -2710,7 +2710,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     if OWNS_PROMPTS.load(Ordering::Acquire) && is_lucia_live {
         PROMPT_CLEAR_PENDING.store(false, Ordering::Release);
         if st.prompts_dirty {
-            if crate::prompt::set_escort_prompts(st.prompt_primary, st.prompt_secondary, st.prompt_cancel) {
+            // Player-visible prompt labels: Chinese source -> English via the host table.
+            let p_lbl = st.prompt_primary.map(bbc_mods::lang::tr);
+            let s_lbl = st.prompt_secondary.map(bbc_mods::lang::tr);
+            let c_lbl = st.prompt_cancel.map(bbc_mods::lang::tr);
+            if crate::prompt::set_escort_prompts(p_lbl.as_deref(), s_lbl.as_deref(), c_lbl.as_deref()) {
                 st.prompts_dirty = false;
             } else {
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
@@ -2735,7 +2739,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             Some(text) => {
                 let changed = text != st.last_objective_sent;
                 let refresh = now_ms.saturating_sub(st.last_objective_ms) >= 45_000;
-                if (changed || refresh) && set_native_objective_text(text, 90_000) {
+                // Player-visible objective bar text: Chinese source -> English via the host table.
+                if (changed || refresh) && set_native_objective_text(&bbc_mods::lang::tr(text), 90_000) {
                     st.last_objective_sent = text.to_owned();
                     st.last_objective_ms = now_ms;
                 }
@@ -2867,11 +2872,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         st.phase = ClubPhase::LapDancing;
                         set_desired_objective(
                             &mut st,
-                            Some("Enjoy the ~COLOR_MISSION_SIDE~private lap dance~s~ — or press [X/G] to offer a ~COLOR_MONEY~VIP Happy Ending~s~."),
+                            Some("享受 ~COLOR_MISSION_SIDE~私人膝上舞~s~ —— 或按 [X/G] 提供 ~COLOR_MONEY~VIP 全套服务~s~。"),
                         );
                         undress::request_toast(
-                            "PRIVATE VIP BOOTH",
-                            "[Y/E] Next Move  |  [X/G] VIP Happy Ending (+$250)  |  [B] Finish  |  RB+Sticks: Move",
+                            "私人 VIP 包厢",
+                            "[Y/E] 下一个动作  |  [X/G] VIP 全套服务 (+$250)  |  [B] 结束  |  RB+摇杆：移动",
                             4.5,
                         );
                     }
@@ -2925,11 +2930,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     st.phase = ClubPhase::OnShiftFloor;
                     set_desired_objective(
                         &mut st,
-                        Some("Work the ~COLOR_MISSION_SIDE~stage pole~s~ for tips or invite a patron to a ~COLOR_MISSION_SIDE~private dance~s~."),
+                        Some("在 ~COLOR_MISSION_SIDE~舞台钢管~s~ 上表演赚小费，或邀请客人跳 ~COLOR_MISSION_SIDE~私人舞~s~。"),
                     );
                     undress::request_toast(
-                        "BACK ON THE FLOOR",
-                        "Returned to the main club floor.",
+                        "回到大厅",
+                        "已回到俱乐部主大厅。",
                         3.0,
                     );
                     tracing::info!("intimacy[club]: booth exit fade-in started ({BOOTH_FADE_IN_MS}ms) -> OnShiftFloor");
@@ -3193,7 +3198,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         if ok_f.is_some() && ok_m.is_some() {
                             req.dispatched = true;
                             st.lap_active_anim = Some((req.dict_hash, req.clip_f_hash, req.clip_m_hash));
-                            undress::request_toast("LAP DANCE", req.label, 2.5);
+                            undress::request_toast("膝上舞", req.label, 2.5);
                             tracing::info!(
                                 "intimacy[club]: playing paired 1m_1f clip '{}' ({})",
                                 req.label,
@@ -3300,11 +3305,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             };
             let body = if payout.is_tip {
                 format!(
-                    "+${} tip from the crowd! (Shift Tips: ${} | Cash: ${display_bal})",
+                    "观众打赏 +${}！（班次小费：${} | 现金：${display_bal}）",
                     payout.amount_usd, st.shift_tips_usd
                 )
             } else {
-                format!("Earned +${} (Cash: ${display_bal})", payout.amount_usd)
+                format!("赚得 +${}（现金：${display_bal}）", payout.amount_usd)
             };
             undress::request_toast(payout.toast_title, &body, 3.8);
         } else {

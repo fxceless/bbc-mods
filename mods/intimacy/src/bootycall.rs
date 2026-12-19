@@ -43,6 +43,12 @@ use crate::rva::{
     unconfigure_companion_ped_locked,
 };
 use crate::undress::{FemaleNudeProfile, MaleNudeProfile};
+use bbc_mods::lang::tr;
+
+/// Player-facing companion toast: both title and body are routed through the host UI-language table.
+fn toast(title: &str, body: &str, duration_secs: f32) {
+    crate::undress::request_toast(&tr(title), &tr(body), duration_secs);
+}
 
 /// Describes any companion summoned through VISF (Mandy, Story Males, Fappages strippers, or Pester dates).
 #[derive(Clone, Copy, Debug)]
@@ -76,7 +82,7 @@ impl CompanionSpec {
             outfit_id: Some(MANDY_PIPEWORK_OUTFIT_ID),
             prompt_name_hash: MANDY_PROMPT_NAME_HASH,
             pickup_pos: MANDY_HOUSE_PICKUP_POS,
-            pickup_area_name: "her place in Key Lento",
+            pickup_area_name: "Key Lento 的住处",
             requires_pipework: true,
             is_mandy_bootycall: true,
             rate_usd: 0,
@@ -137,21 +143,21 @@ const DISMISS_DESPAWN_DIST_M: f32 = 38.0;
 /// Verified player safehouses from `the Xbox title\data.rpf/2e55b32423e42a7f.zmt` (`map_interiors_attr`)
 /// plus all 5 verified story safehouses from `levels.rpf` / `common.rpf`.
 pub const PLAYER_SAFEHOUSE_ZONES: &[(&str, [f32; 3], f32)] = &[
-    ("Jason's Key Lento Safehouse (Main)", [-2350.60, -5530.50, 7.90], 24.0),
-    ("Jason's Key Lento Safehouse (East)", [-2325.00, -5529.00, 6.00], 14.0),
-    ("Keys / Vice Safehouse #1", [-371.54, -1855.43, 5.74], 36.0),
-    ("Northern Safehouse #2", [1388.97, 7072.27, 16.90], 32.0),
-    ("Bayside Safehouse #3", [503.48, 1290.02, 2.00], 38.0),
-    ("Upscale Safehouse #4", [-2159.74, -166.06, 4.15], 42.0),
-    ("Apartment Safehouse #5", [-163.35, 1523.78, 2.17], 32.0),
-    ("Port Gellhorn Safehouse #6", [-2884.47, 639.32, 3.95], 38.0),
-    ("Keys Trailer Safehouse #7", [1582.48, -7247.69, 8.98], 35.0),
-    ("Motel Safehouse #8", [606.45, -1418.48, 3.48], 32.0),
-    ("The Y Hotel Safehouse (Lobby)", [1968.26, 1580.61, 3.60], 55.0),
-    ("The Y Hotel Safehouse (2F Suite)", [1942.59, 1584.75, 72.03], 35.0),
-    ("Starlet Motel Safehouse", [-5345.00, 3454.00, 65.80], 45.0),
-    ("Billionaire Penthouse Safehouse", [0.47, -943.63, 183.33], 45.0),
-    ("Crosstown Story Apartment (nm16)", [-475.00, 1232.06, 11.10], 28.0),
+    ("Jason 的 Key Lento 安全屋（主楼）", [-2350.60, -5530.50, 7.90], 24.0),
+    ("Jason 的 Key Lento 安全屋（东翼）", [-2325.00, -5529.00, 6.00], 14.0),
+    ("Keys / Vice 安全屋 #1", [-371.54, -1855.43, 5.74], 36.0),
+    ("北部安全屋 #2", [1388.97, 7072.27, 16.90], 32.0),
+    ("Bayside 安全屋 #3", [503.48, 1290.02, 2.00], 38.0),
+    ("高档区安全屋 #4", [-2159.74, -166.06, 4.15], 42.0),
+    ("公寓安全屋 #5", [-163.35, 1523.78, 2.17], 32.0),
+    ("Port Gellhorn 安全屋 #6", [-2884.47, 639.32, 3.95], 38.0),
+    ("Keys 拖车安全屋 #7", [1582.48, -7247.69, 8.98], 35.0),
+    ("汽车旅馆安全屋 #8", [606.45, -1418.48, 3.48], 32.0),
+    ("Y 酒店安全屋（大堂）", [1968.26, 1580.61, 3.60], 55.0),
+    ("Y 酒店安全屋（2F 套房）", [1942.59, 1584.75, 72.03], 35.0),
+    ("Starlet 汽车旅馆安全屋", [-5345.00, 3454.00, 65.80], 45.0),
+    ("亿万富翁顶层公寓安全屋", [0.47, -943.63, 183.33], 45.0),
+    ("Crosstown 剧情公寓（nm16）", [-475.00, 1232.06, 11.10], 28.0),
 ];
 
 /// Exact 64-bit `CInteriorProxy[+0x00]` keys of player/story safehouses verified in `the Xbox title\levels.rpf`.
@@ -296,21 +302,21 @@ pub fn select_spawn_mode_live(player_pos: Vec3) -> SpawnMode {
 pub fn nearest_safehouse_for_gps(player_pos: Vec3, owner: ActiveProtagonist) -> (&'static str, Vec3) {
     let mut best_dist = player_pos.dist_2d(JASON_CRIB_CENTER).min(player_pos.dist_2d(JASON_CRIB_EAST_DRIVEWAY));
     let mut best_label = match owner {
-        ActiveProtagonist::Jason => "Jason's Place",
-        ActiveProtagonist::Lucia => "Your Place",
+        ActiveProtagonist::Jason => "Jason 的家",
+        ActiveProtagonist::Lucia => "你的住处",
     };
     let mut best_pos = JASON_CRIB_DISMISS_STREET;
 
     for &(name, c, _) in &PLAYER_SAFEHOUSE_ZONES[2..] {
         // Y Hotel Lobby already covers the exact street-level entrance for the 2F Suite.
-        if name.contains("2F Suite") {
+        if name.contains("2F 套房") {
             continue;
         }
         let target = Vec3::new(c[0], c[1], c[2]);
         let d = player_pos.dist_2d(target);
         if d < best_dist {
             best_dist = d;
-            best_label = "Your Place";
+            best_label = "你的住处";
             best_pos = target;
         }
     }
@@ -870,7 +876,7 @@ pub fn active_companion_name() -> &'static str {
     if LIVE_PARTNER_PED.load(Ordering::Acquire) != 0 {
         return if LIVE_PARTNER_IS_MALE.load(Ordering::Acquire) { "Jason" } else { "Lucia" };
     }
-    "Partner"
+    "伴侣"
 }
 
 /// Queues summoning any companion (`CompanionSpec::mandy()` or a Fappages stripper).
@@ -1084,7 +1090,7 @@ pub fn tick_frame(
                 DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
                 crate::furniture::arm_pending_scene(target);
                 let (name, is_mandy, is_male) = resolve_prompt_partner();
-                crate::native_ui::open_companion_crib_choice_modal(name, is_mandy, is_male);
+                crate::native_ui::open_companion_crib_choice_modal(&tr(name), is_mandy, is_male);
                 tracing::info!(
                     "intimacy/bootycall: player selected 'Use {} with {name}' (anchor_type='{}', key={:#018x}, anchor=({:.2},{:.2},{:.2}), yaw={:.2}) -> opening native modal",
                     target.kind.prompt_noun(),
@@ -1107,7 +1113,7 @@ pub fn tick_frame(
             DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
             crate::furniture::clear_pending_scene();
             let (name, is_mandy, is_male) = resolve_prompt_partner();
-            crate::native_ui::open_companion_crib_choice_modal(name, is_mandy, is_male);
+            crate::native_ui::open_companion_crib_choice_modal(&tr(name), is_mandy, is_male);
             tracing::info!("intimacy/bootycall: player selected 'Spend Time With {name}' -> opening native modal");
         } else if secondary_pressed && DISMISS_PROMPT_VISIBLE.load(Ordering::Acquire) {
             CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
@@ -1146,7 +1152,7 @@ pub fn tick_frame(
 
 unsafe fn create_companion_pickup_blip_locked(pos: Vec3, display_name: &str) -> i32 {
     let blip_id = unsafe {
-        create_native_blip_at_coords_locked(pos, BLIP_STYLE_OBJECTIVE, BLIP_SPRITE_PARTNER, display_name)
+        create_native_blip_at_coords_locked(pos, BLIP_STYLE_OBJECTIVE, BLIP_SPRITE_PARTNER, &tr(display_name))
     };
     if blip_id != 0 {
         unsafe {
@@ -1542,13 +1548,13 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         st.recruited_history.clear();
         let count = dismissed_peds.len();
         let body = if count == 0 {
-            "No active followers found.".to_owned()
+            "没有找到可解散的随从。".to_owned()
         } else if count == 1 {
-            "Dismissed 1 follower.".to_owned()
+            "已解散 1 名随从。".to_owned()
         } else {
-            format!("Dismissed {count} followers.")
+            format!("已解散 {count} 名随从。")
         };
-        crate::undress::request_toast("FOLLOWERS", &body, 3.5);
+        toast("随从", &body, 3.5);
         tracing::info!("intimacy/bootycall: 'Dismiss All Followers' complete (dismissed={count})");
         HAS_SCRIPT_WORK.store(st.pending_cash_verify.is_some(), Ordering::Release);
         return;
@@ -1592,7 +1598,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             outfit_id: None,
             prompt_name_hash: 0,
             pickup_pos: mpos,
-            pickup_area_name: if is_club { "the club" } else { "Vice City" },
+            pickup_area_name: if is_club { "俱乐部" } else { "Vice City" },
             requires_pipework: false,
             is_mandy_bootycall: false,
             rate_usd: 0,
@@ -1617,11 +1623,11 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         }
         let (group, rel_before) = unsafe { join_player_group_locked(player, ped, "flirt_adopt") };
         record_recruited_ped(&mut st.recruited_history, ped, rel_before);
-        let blip_id = unsafe { create_native_blip_at_coords_locked(mpos, BLIP_STYLE_OBJECTIVE, BLIP_SPRITE_PARTNER, display_name) };
+        let blip_id = unsafe { create_native_blip_at_coords_locked(mpos, BLIP_STYLE_OBJECTIVE, BLIP_SPRITE_PARTNER, &tr(display_name)) };
         let at_safe = is_in_any_safehouse_live(ppos);
         let crib_blip_id = if !at_safe {
             let (home_lbl, home_pos) = nearest_safehouse_for_gps(ppos, protag);
-            let cid = unsafe { create_native_blip_at_coords_locked(home_pos, BLIP_STYLE_OBJECTIVE, 0, home_lbl) };
+            let cid = unsafe { create_native_blip_at_coords_locked(home_pos, BLIP_STYLE_OBJECTIVE, 0, &tr(home_lbl)) };
             if cid != 0 {
                 unsafe {
                     add_native_blip_modifier_locked(cid, BLIP_MODIFIER_GPS_WAYPOINT);
@@ -1725,13 +1731,13 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         mpos,
                         BLIP_STYLE_OBJECTIVE,
                         BLIP_SPRITE_PARTNER,
-                        next_spec.display_name,
+                        &tr(next_spec.display_name),
                     )
                 };
                 let at_safe = is_in_any_safehouse_live(ppos);
                 let crib_blip_id = if !at_safe {
                     let (home_lbl, home_pos) = nearest_safehouse_for_gps(ppos, protag);
-                    let cid = unsafe { create_native_blip_at_coords_locked(home_pos, BLIP_STYLE_OBJECTIVE, 0, home_lbl) };
+                    let cid = unsafe { create_native_blip_at_coords_locked(home_pos, BLIP_STYLE_OBJECTIVE, 0, &tr(home_lbl)) };
                     if cid != 0 {
                         unsafe {
                             add_native_blip_modifier_locked(cid, BLIP_MODIFIER_GPS_WAYPOINT);
@@ -1769,12 +1775,12 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 let blip_id = unsafe {
                     create_companion_pickup_blip_locked(next_spec.pickup_pos, next_spec.display_name)
                 };
-                let pron = if next_spec.is_male() { "him" } else { "her" };
-                crate::undress::request_toast(
+                let pron = tr(if next_spec.is_male() { "他" } else { "她" });
+                toast(
                     &next_spec.display_name.to_uppercase(),
                     &format!(
-                        "{} is waiting outside {} — go pick {pron} up.",
-                        next_spec.display_name, next_spec.pickup_area_name
+                        "{} 正在 {} 外面等着 — 去接{pron}吧。",
+                        tr(next_spec.display_name), tr(next_spec.pickup_area_name)
                     ),
                     5.0,
                 );
@@ -1864,8 +1870,8 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
                             DISMISS_PROMPT_VISIBLE.store(false, Ordering::Release);
                             FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
-                            let p_lbl = format!("Use {} with {partner_name}", prim.kind.prompt_noun());
-                            let s_lbl = sec.map(|t| format!("Use {} with {partner_name}", t.kind.prompt_noun()));
+                            let p_lbl = tr(&format!("与 {partner_name} 使用 {}", tr(prim.kind.prompt_noun()))).into_owned();
+                            let s_lbl = sec.map(|t| tr(&format!("与 {partner_name} 使用 {}", tr(t.kind.prompt_noun()))).into_owned());
                             crate::prompt::set_furniture_prompts(
                                 Some(&p_lbl),
                                 s_lbl.as_deref(),
@@ -1883,7 +1889,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                             } else {
                                 kb.get_pad(crate::keybinds::PadAction::SpendTime)
                             };
-                            let p_lbl = format!("Spend Time With {partner_name}");
+                            let p_lbl = tr(&format!("与 {partner_name} 共度时光")).into_owned();
                             crate::prompt::set_prompts_with_binds(
                                 Some(&p_lbl),
                                 primary_bind,
@@ -2100,9 +2106,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
         } => {
             if now_ms.saturating_sub(started_ms) > MODEL_STREAM_TIMEOUT_MS {
                 tracing::warn!("intimacy/bootycall: '{}' streaming timed out after 15s", spec.display_name);
-                crate::undress::request_toast(
+                toast(
                     &spec.display_name.to_uppercase(),
-                    &format!("{} couldn't make it right now — try again.", spec.display_name),
+                    &format!("{} 现在来不了 — 再试一次。", tr(spec.display_name)),
                     4.5,
                 );
                 unsafe { cleanup_all_locked(&mut st, false, "model stream timeout") };
@@ -2149,9 +2155,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         "intimacy/bootycall: '{}' (model_idx={model_idx}) returned no valid look descriptor — aborting safely",
                         spec.display_name
                     );
-                    crate::undress::request_toast(
+                    toast(
                         &spec.display_name.to_uppercase(),
-                        &format!("{} couldn't make it right now — try another listing.", spec.display_name),
+                        &format!("{} 现在来不了 — 换个列表试试。", tr(spec.display_name)),
                         4.5,
                     );
                     unsafe { cleanup_all_locked(&mut st, false, "no valid look descriptor") };
@@ -2230,7 +2236,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         spawn_pos,
                         BLIP_STYLE_OBJECTIVE,
                         BLIP_SPRITE_PARTNER,
-                        spec.display_name,
+                        &tr(spec.display_name),
                     )
                 },
             };
@@ -2247,12 +2253,12 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             match mode {
                 SpawnMode::PickupAtMandyHouse => {
                     if existing_blip_id == 0 {
-                        let obj_pron = if spec.is_male() { "him" } else { "her" };
-                        crate::undress::request_toast(
+                        let obj_pron = tr(if spec.is_male() { "他" } else { "她" });
+                        toast(
                             &spec.display_name.to_uppercase(),
                             &format!(
-                                "{} is waiting outside {} — go pick {obj_pron} up.",
-                                spec.display_name, spec.pickup_area_name
+                                "{} 正在 {} 外面等着 — 去接{obj_pron}吧。",
+                                tr(spec.display_name), tr(spec.pickup_area_name)
                             ),
                             5.0,
                         );
@@ -2276,13 +2282,13 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         ppos.z,
                         ppos.dist(spawn_pos),
                     );
-                    let subj_pron = if spec.is_male() { "he's" } else { "she's" };
+                    let subj_pron = tr(if spec.is_male() { "他" } else { "她" });
                     let arrival_msg = if st.apt_exit_door.is_some() {
-                        format!("{} just got to your place — {subj_pron} heading in.", spec.display_name)
+                        format!("{} 刚到你的住处 — {subj_pron}这就进门。", tr(spec.display_name))
                     } else {
-                        format!("{} just pulled up outside your place — {subj_pron} heading over.", spec.display_name)
+                        format!("{} 刚开到你的住处外面 — {subj_pron}正在过来。", tr(spec.display_name))
                     };
-                    crate::undress::request_toast(&spec.display_name.to_uppercase(), &arrival_msg, 5.0);
+                    toast(&spec.display_name.to_uppercase(), &arrival_msg, 5.0);
                     st.phase = Phase::Following {
                         mandy,
                         mandy_handle,
@@ -2322,7 +2328,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         gps_pos,
                         BLIP_STYLE_OBJECTIVE,
                         0,
-                        gps_label,
+                        &tr(gps_label),
                     );
                     if id != 0 {
                         add_native_blip_modifier_locked(id, BLIP_MODIFIER_GPS_WAYPOINT);
@@ -2333,10 +2339,10 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                 };
                 let (group, rel_before) = unsafe { join_player_group_locked(player, mandy, "PickupEngage") };
                 record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
-                let obj_pron = if spec.is_male() { "him" } else { "her" };
-                crate::undress::request_toast(
+                let obj_pron = tr(if spec.is_male() { "他" } else { "她" });
+                toast(
                     &spec.display_name.to_uppercase(),
-                    &format!("{} is coming with you — take {obj_pron} back to your place.", spec.display_name),
+                    &format!("{} 要跟你走 — 带{obj_pron}回你的住处。", tr(spec.display_name)),
                     5.0,
                 );
                 tracing::info!("intimacy/bootycall: Jason arrived for '{}' pickup (dist={dist:.1}m) -> Following", spec.display_name);
@@ -2374,9 +2380,9 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
             let Some(mut mpos) = entity_world_pos(mandy) else { return };
             let mut dist = ppos.dist(mpos);
             if dist > ABANDON_FOLLOW_DIST_M {
-                crate::undress::request_toast(
+                toast(
                     &spec.display_name.to_uppercase(),
-                    &format!("You left {} behind.", spec.display_name),
+                    &format!("你把 {} 落在了后面。", tr(spec.display_name)),
                     4.0,
                 );
                 unsafe { cleanup_all_locked(&mut st, true, "left companion > 450m behind") };
@@ -2561,7 +2567,7 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                         kb.get_pad(crate::keybinds::PadAction::SendHome),
                     )
                 };
-                let s_dismiss_lbl = format!("Send {} Home", spec.display_name);
+                let s_dismiss_lbl = tr(&format!("送 {} 回家", tr(spec.display_name))).into_owned();
                 let on_foot_near = jason_veh.is_none() && mandy_veh.is_none() && dist <= CRIB_PROMPT_DIST_M;
                 let player_yaw = crate::rva::entity_yaw(player);
                 if let Some((prim, sec)) = crate::furniture::scan_context_targets(
@@ -2579,15 +2585,15 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
                     CRIB_PROMPTS_VISIBLE.store(false, Ordering::Release);
                     DISMISS_PROMPT_VISIBLE.store(show_dismiss, Ordering::Release);
                     FURNITURE_PROMPT_VISIBLE.store(true, Ordering::Release);
-                    let p_lbl = format!("Use {} with {}", prim.kind.prompt_noun(), spec.display_name);
-                    let s_lbl = sec.map(|t| format!("Use {} with {}", t.kind.prompt_noun(), spec.display_name));
+                    let p_lbl = tr(&format!("与 {} 使用 {}", tr(spec.display_name), tr(prim.kind.prompt_noun()))).into_owned();
+                    let s_lbl = sec.map(|t| tr(&format!("与 {} 使用 {}", tr(spec.display_name), tr(t.kind.prompt_noun()))).into_owned());
                     let dismiss_arg = show_dismiss.then_some((s_dismiss_lbl.as_str(), secondary_bind));
                     crate::prompt::set_furniture_prompts(Some(&p_lbl), s_lbl.as_deref(), prim.kind.is_car(), dismiss_arg);
                 } else if show_base_crib_prompts {
                     FURNITURE_PROMPT_VISIBLE.store(false, Ordering::Release);
                     CRIB_PROMPTS_VISIBLE.store(true, Ordering::Release);
                     DISMISS_PROMPT_VISIBLE.store(true, Ordering::Release);
-                    let p_lbl = format!("Spend Time With {}", spec.display_name);
+                    let p_lbl = tr(&format!("与 {} 共度时光", tr(spec.display_name))).into_owned();
                     crate::prompt::set_prompts_with_binds(
                         Some(&p_lbl),
                         primary_bind,
@@ -2847,17 +2853,17 @@ fn start_dismissal_locked(
         }
     }
 
-    let subj_pron = if spec.is_male() { "he's" } else { "she's" };
-    let obj_pron = if spec.is_male() { "him" } else { "her" };
+    let subj_pron = tr(if spec.is_male() { "他" } else { "她" });
+    let obj_pron = tr(if spec.is_male() { "他" } else { "她" });
     let toast_body = if paid_usd > 0 {
         format!(
-            "Paid {} ${} — {subj_pron} heading home. Hit {obj_pron} up again anytime.",
-            spec.display_name, paid_usd
+            "已支付 {} ${} — {subj_pron}正在回家。随时可以再联系{obj_pron}。",
+            tr(spec.display_name), paid_usd
         )
     } else {
-        format!("{} is heading home. Hit {obj_pron} up again anytime.", spec.display_name)
+        format!("{} 正在回家。随时可以再联系{obj_pron}。", tr(spec.display_name))
     };
-    crate::undress::request_toast(&spec.display_name.to_uppercase(), &toast_body, 4.0);
+    toast(&spec.display_name.to_uppercase(), &toast_body, 4.0);
     st.phase = Phase::Dismissing {
         mandy,
         mandy_handle,
@@ -2945,17 +2951,17 @@ mod tests {
     #[test]
     fn nearest_safehouse_gps_and_arch_keys_cover_all_cribs() {
         let (lbl_j, pos_j) = nearest_safehouse_for_gps(MANDY_HOUSE_PICKUP_POS, ActiveProtagonist::Jason);
-        assert_eq!(lbl_j, "Jason's Place");
+        assert_eq!(lbl_j, "Jason 的家");
         assert_eq!(pos_j, JASON_CRIB_DISMISS_STREET);
 
         let (lbl_l, pos_l) = nearest_safehouse_for_gps(MANDY_HOUSE_PICKUP_POS, ActiveProtagonist::Lucia);
-        assert_eq!(lbl_l, "Your Place");
+        assert_eq!(lbl_l, "你的住处");
         assert_eq!(pos_l, JASON_CRIB_DISMISS_STREET);
 
         // Near Jack of Hearts -> routes to Crosstown Story Apartment (nm16) ~201 m away.
         let (lbl_nm16, pos_nm16) =
             nearest_safehouse_for_gps(Vec3::new(-676.60, 1231.90, 2.80), ActiveProtagonist::Lucia);
-        assert_eq!(lbl_nm16, "Your Place");
+        assert_eq!(lbl_nm16, "你的住处");
         assert!(pos_nm16.dist_2d(Vec3::new(-475.00, 1232.06, 11.10)) < 1.0);
 
         // Near Y Hotel -> routes to street-level Lobby (Z=3.60), never the 2F Suite (Z=72.03).
