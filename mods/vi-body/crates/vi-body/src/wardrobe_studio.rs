@@ -7704,7 +7704,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                                 _ => {}
                             }
                         } else {
-                            // Top-level 9-category Body Studio menu: let GTA 6 natively drill in on Select!
+                            // Top-level 9-category Body Studio menu: let the game natively drill in on Select!
                             match ev[0] {
                                 EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
                                     let idx = ev[1] as usize;
@@ -7737,7 +7737,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                                             s.pending_category_enter = Some((target_cat, now));
                                         }
                                     }
-                                    // Pass through so GTA 6 natively opens the selected category!
+                                    // Pass through so the game natively opens the selected category!
                                 }
                                 EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_select(ev[1]) || is_select(ev[2]) => {
                                     let idx = SESSION.lock().map(|s| s.focused_idx).unwrap_or(0);
@@ -7746,7 +7746,7 @@ unsafe extern "win64" fn hook_ui_push_event(mgr: usize, channel: u32, ev_ptr: *c
                                             s.pending_category_enter = Some((target_cat, now));
                                         }
                                     }
-                                    // Pass through so GTA 6 natively opens the selected category!
+                                    // Pass through so the game natively opens the selected category!
                                 }
                                 EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION if is_back_or_exit(ev[1]) || is_back_or_exit(ev[2]) => {
                                     let is_exit = is_exit_only(ev[1]) || is_exit_only(ev[2]);
