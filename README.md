@@ -6,9 +6,9 @@ In-game pause-menu **Mod Settings**, gameplay mods, a universal DLL mod loader, 
 
 Please stop requesting support for either tool. This decision is final.
 
-I’ve experienced harassment and racist abuse from some members of the GTA 6 modding community. I’ve also encountered white supremacist views among some of those members. Those experiences led me to set this boundary for the project.
+I’ve experienced harassment and racist abuse from some members of the modding community. I’ve also encountered white supremacist views among some of those members. Those experiences led me to set this boundary for the project.
 
-**PC mod compatibility** — We don’t currently support third-party mods, frameworks, or loaders. Once GTA 6 officially launches on PC, we’ll allow compatibility with other PC mods.
+**PC mod compatibility** — We don’t currently support third-party mods, frameworks, or loaders. Once the game officially launches on PC, we’ll allow compatibility with other PC mods.
 
 **Updating BBC Mods**
 
