@@ -3129,11 +3129,12 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool, 
                 set_desired_prompts(&mut st, None, None, None);
                 HAS_SCRIPT_WORK.store(true, Ordering::Release);
             } else {
+                // This is the stage-stop action, not a shift clock-out action.
                 set_desired_prompts(
                     &mut st,
                     None,
                     None,
-                    Some("Return to Floor"),
+                    Some("Stop Dancing"),
                 );
             }
         }
@@ -3187,7 +3188,11 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool, 
             }
 
             if near_delights_cage {
-                if p_primary {
+                // Stop Dancing is independent of Next Cage Dance and never clocks Lucia out.
+                // cancel_cage() queues only the two cage clips owned by this interaction.
+                if p_secondary && st.cage.is_some() {
+                    cancel_cage(&mut st);
+                } else if p_primary {
                     if st.cage.is_none() {
                         st.cage = scan_delights_cage_dancers(player, ppos).map(|actors| CageShow {
                             actors, playing: None, requested: None,
@@ -3201,8 +3206,27 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool, 
                         undress::request_toast("DELIGHTS CAGE", "Could not find both cage performers.", 3.0);
                     }
                 }
-                let label = if st.cage.is_some() { "Next Cage Dance" } else { "Start Cage Show" };
-                set_desired_prompts(&mut st, Some(label), None, Some("Clock Out"));
+
+                // Keep the start/next prompts hidden until script-thread cleanup has stopped
+                // the previous cage loops. Clock Out remains in its original cancel slot.
+                let cage_dict_a = joaat32(DELIGHTS_CAGE_DANCER_A_DICT);
+                let cage_dict_b = joaat32(DELIGHTS_CAGE_DANCER_B_DICT);
+                let cage_stop_pending = st.pending_stop_loops.iter().any(|(_, dict, _)| {
+                    *dict == cage_dict_a || *dict == cage_dict_b
+                });
+                let cage_primary = if cage_stop_pending {
+                    None
+                } else if st.cage.is_some() {
+                    Some("Next Cage Dance")
+                } else {
+                    Some("Start Cage Show")
+                };
+                let cage_secondary = if !cage_stop_pending && st.cage.is_some() {
+                    Some("Stop Dancing")
+                } else {
+                    None
+                };
+                set_desired_prompts(&mut st, cage_primary, cage_secondary, Some("Clock Out"));
             } else if near_nine1nine_stage_ground {
                 if p_primary
                     && st.pre_stage_return.is_none()
