@@ -1,6 +1,6 @@
-//! Read-only story/ownership checks for automatic approaches on 1.0.2.1.
+//! Read-only story/ownership checks for NPCs who walk up to the player on 1.0.2.1.
 //! Mirrors BBCVIHook's mission.h, world.cpp, index.inc and native Context ABI.
-//! Keep this local to automatic offers. Manual interactions have their own rules.
+//! Keep this local to those approaches. Manual interactions have their own rules.
 use crate::rva::{self, EntityRef16};
 use std::sync::OnceLock;
 use windows_sys::Win32::System::{
@@ -99,7 +99,7 @@ pub(super) fn free_roam() -> bool {
             tracing::info!("intimacy/ambient: verified story and actor checks");
             base
         } else {
-            tracing::warn!("intimacy/ambient: unknown game layout, automatic offers disabled");
+            tracing::warn!("intimacy/ambient: unknown game layout, NPC approaches disabled");
             0
         }
     });

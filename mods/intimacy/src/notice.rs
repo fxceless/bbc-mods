@@ -46,7 +46,7 @@ fn post(token:u32,r:&Request)->i32 {
         labels(Some(r));
         let option=if r.buttons==3 {LABEL+3} else {0};
         let back=if r.buttons>=2 {LABEL+1+r.buttons} else {0};
-        let result=unsafe {rva::post_modal_dialog_locked(LABEL,LABEL+1,LABEL+2,option,back)};
+        let result=unsafe {rva::post_modal_dialog_locked(LABEL,LABEL+1,LABEL+2,option,0,back)};
         if result==0 { DIALOG.release(token); labels(None); }
         result
     } else {

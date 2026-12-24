@@ -13,8 +13,8 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 // instead of resetting the NPC's entire task tree when the interaction ends.
 pub(super) const COMMAND_MS: i32 = 2_000;
 
-pub(super) fn allowed() -> bool {
-    enabled() && guard::free_roam()
+pub(super) fn free_roam() -> bool {
+    guard::free_roam()
 }
 
 fn same_unowned_actor(
@@ -28,7 +28,7 @@ fn same_unowned_actor(
 /// Only the script pump may run the two entity queries. Recheck the generation
 /// both before and after resolving the entity reference.
 pub(super) unsafe fn eligible_locked(who: ActiveProtagonist, ped: usize, handle: u32) -> bool {
-    if !allowed() || !crate::is_enabled() || crate::rva::active_protagonist() != Some(who) {
+    if !free_roam() || !crate::is_enabled() || crate::rva::active_protagonist() != Some(who) {
         return false;
     }
     let Some(player) = crate::rva::local_player_ped() else {
@@ -54,6 +54,11 @@ pub(super) unsafe fn eligible_locked(who: ActiveProtagonist, ped: usize, handle:
                     && unsafe { guard::unowned_locked(ped) }
             },
         )
+}
+
+/// Whether no mission or script claims `ped`.
+pub(super) unsafe fn is_unowned_locked(ped: usize) -> bool {
+    unsafe { guard::unowned_locked(ped) }
 }
 
 pub(super) fn enabled() -> bool {
@@ -165,16 +170,27 @@ impl Schedule {
             ActiveProtagonist::Lucia => (4.0, 2.2),
             ActiveProtagonist::Jason => (3.5, 2.0),
         };
-        let mut best = None;
-        let mut best_score = f32::INFINITY;
+        self.find_candidate(now, who, player, pos, min_dist..=18.0, max_dz, cooldowns)
+    }
+
+    /// Someone on foot in the same interior as the player, or outdoors like them, who may walk up.
+    pub fn find_candidate(
+        &mut self,
+        now: u64,
+        who: ActiveProtagonist,
+        player: usize,
+        pos: Vec3,
+        distances: std::ops::RangeInclusive<f32>,
+        max_dz: f32,
+        cooldowns: &mut crate::flirt::CooldownList,
+    ) -> Option<Candidate> {
+        let club = crate::flirt::detect_club_context(pos);
+        let interior = get_interior_at_coords(pos);
+        let mut candidates = Vec::new();
         for_each_live_ped(player, |ped, target, _| {
-            let distance = pos.dist_2d(target);
-            let score = (distance - 9.0).abs();
-            if !(min_dist..=18.0).contains(&distance)
+            if !distances.contains(&pos.dist_2d(target))
                 || (pos.z - target.z).abs() > max_dz
-                || score >= best_score
                 || is_ped_dead_or_dying(ped)
-                || ped_current_vehicle(ped).is_some()
                 || !crate::flirt::is_flirt_target(who, ped)
             {
                 return;
@@ -185,19 +201,17 @@ impl Schedule {
             if cooldowns.is_cooled_down(handle, now)
                 || self.skipped.is_cooled_down(handle, now)
                 || crate::bootycall::is_dismissing_ped(ped, handle)
-                || get_interior_at_coords(target) != interior
             {
                 return;
             }
-            best_score = score;
-            best = Some(Candidate {
-                ped,
-                handle,
-                pos: target,
-                club,
-            });
+            candidates.push(Candidate { ped, handle, pos: target, club });
         });
-        best
+        let score = |candidate: &Candidate| (pos.dist_2d(candidate.pos) - 9.0).abs();
+        candidates.sort_by(|a, b| score(a).total_cmp(&score(b)));
+        candidates.into_iter().find(|candidate| {
+            get_interior_at_coords(candidate.pos) == interior
+                && crate::escort::is_on_foot(candidate.ped, candidate.pos)
+        })
     }
 
     // Don't spend the global cooldown on a protected actor.
@@ -241,7 +255,6 @@ mod tests {
     #[test]
     fn automatic_offers_require_explicit_opt_in() {
         assert!(!enabled());
-        assert!(!allowed());
     }
 
     #[test]

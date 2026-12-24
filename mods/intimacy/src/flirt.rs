@@ -588,6 +588,7 @@ fn eligible_target(target: &focus::Target, cooldowns: &mut CooldownList, now: u6
         && !is_ped_dead_or_dying(ped) && ped_current_vehicle(ped).is_none()
         && is_flirt_target(flirter, ped)
         && !cooldowns.is_cooled_down(handle, now) && !crate::bootycall::is_dismissing_ped(ped, handle)
+        && !crate::escort::is_last_client(handle)
 }
 
 // ============================================================================

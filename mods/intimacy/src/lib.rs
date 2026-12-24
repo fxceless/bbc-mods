@@ -1538,6 +1538,7 @@ fn stop_scene(reason: &str) {
     // batches and holds `EntityCmd::Unlock` until clothes re-apply (~220 ms), preventing
     // `CEventShockingSeenNaked` flee triggers on companion peds right after scene exit.
     undress::request_restore_all();
+    escort::notify_outfit_restored();
     undress::request_unlock_all();
     undress::request_restore_hidden_props();
     let now = now_ms();
@@ -2741,7 +2742,7 @@ fn register_switches() {
         group: "Intimacy",
         key: "intimacy.escort_solicit",
         label: "Street Escort Solicitation",
-        help: "When Lucia twerks outdoors by a road, a passing male NPC driver can pull up, negotiate a rate, drive to a secluded spot, engage in car sex, and pay real Wallet cash.",
+        help: "When Lucia twerks on the street, choose to attract drivers, pedestrians, or both. Indoors, men inside can come over. Negotiate a rate, go to a private spot, and get paid real Wallet cash.",
         get: escort::solicit_enabled,
         set: escort::set_solicit_enabled,
     });
