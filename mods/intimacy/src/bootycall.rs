@@ -822,6 +822,7 @@ struct BootycallState {
     flee_sample_mpos: Vec3,
     flee_sample_dist: f32,
     last_flee_recover_ms: u64,
+    date_follow_sample: Option<FollowSample>,
     /// Original `CRelationshipGroup` hash of each recruited companion `(ped, handle, orig_rel_hash)`
     /// so dismissal and "Dismiss All Followers" cleanly restore ambient relationship & flags.
     recruited_history: Vec<(usize, u32, u32)>,
@@ -861,9 +862,39 @@ impl BootycallState {
             flee_sample_mpos: Vec3::ZERO,
             flee_sample_dist: 0.0,
             last_flee_recover_ms: 0,
+            date_follow_sample: None,
             recruited_history: Vec::new(),
         }
     }
+}
+
+struct FollowSample {
+    since_ms: u64,
+    player: Vec3,
+    date: Vec3,
+}
+
+fn date_follow_stalled(sample: &mut Option<FollowSample>, now_ms: u64, player: Vec3, date: Vec3, driving: bool) -> bool {
+    let gap = date.dist(player);
+    if gap < 8.0 {
+        *sample = None;
+        return false;
+    }
+    let start = sample.get_or_insert(FollowSample { since_ms: now_ms, player, date });
+    if driving && player.dist(start.player) > 2.0 {
+        *sample = None;
+        return false;
+    }
+    if now_ms.saturating_sub(start.since_ms) < 5_000 {
+        return false;
+    }
+    // A player running ahead can widen the gap even when the date follows correctly.
+    let initial_gap = start.date.dist(start.player);
+    let remaining = date.dist(start.player);
+    let stalled = gap >= initial_gap - 1.0
+        && (date.dist(start.date) < 1.0 || remaining > initial_gap + 2.0);
+    *sample = None;
+    stalled
 }
 
 /// Detects whether a companion ped is actively fleeing away from the player over a sample window,
@@ -2295,6 +2326,31 @@ pub unsafe fn pump_script_thread_locked(now_ms: u64) {
     }
 }
 
+unsafe fn date_boarding_locked(ped: usize) -> bool {
+    matches!(unsafe { crate::rva::get_script_task_status_locked(ped, crate::rva::TASK_ID_ENTER_VEHICLE) }, 0 | 1)
+}
+
+// Only after group rejoin failed. Let the walking order expire before the next group retry.
+unsafe fn guide_ungrouped_date_locked(
+    player: usize, ped: usize, destination: Vec3, gap: f32, vehicle: Option<usize>, focused: bool,
+) {
+    if let Some(car) = vehicle {
+        if !focused || gap > PICKUP_ENGAGE_DIST_M || !crate::rva::vehicle_num_seats(car).is_some_and(|n| n >= 2) {
+            return;
+        }
+        let (driver, passenger) = crate::rva::find_vehicle_front_occupants(car);
+        if driver == Some(player) && passenger.is_none() {
+            let issued = unsafe { crate::rva::task_enter_vehicle_locked(ped, car, 15_000, 0, 1.5, 1) };
+            tracing::info!("intimacy/bootycall: ungrouped date {ped:#x} passenger request issued={issued}");
+        }
+    } else if gap > CRIB_PROMPT_DIST_M {
+        let issued = unsafe {
+            task_follow_nav_mesh_to_coord_locked(ped, destination, 2.0, 4_750, 1.5, DEFAULT_NAVMESH_FINAL_HEADING)
+        };
+        tracing::info!("intimacy/bootycall: ungrouped date {ped:#x} walk request at {gap:.1}m issued={issued}");
+    }
+}
+
 unsafe fn pump_guest_locked(
     mut st: &mut BootycallState, now_ms: u64, dismissed: Option<Vec<usize>>,
     occupied: &[Vec3], other_guests: &[BootycallState],
@@ -2534,6 +2590,7 @@ unsafe fn pump_guest_locked(
         st.owner_protagonist = protag;
         st.active_spec = spec;
         st.adopted_world_ped = true;
+        st.date_follow_sample = None;
         st.paid = true;
         st.apt_exit_door = None;
         st.floor_mismatch_since_ms = 0;
@@ -2542,7 +2599,10 @@ unsafe fn pump_guest_locked(
         st.last_flee_recover_ms = 0;
 
         unsafe {
-            crate::rva::clear_ped_tasks_real_locked(ped);
+            // Secondary-only cleanup leaves the NPC's ambient route competing with group follow.
+            if ped_current_vehicle(ped).is_some() || !clear_ped_tasks_primary_locked(ped, true, true, true, true) {
+                clear_ped_tasks_real_locked(ped);
+            }
         }
         let (group, rel_before) = unsafe { join_player_group_locked(player, ped, "flirt_adopt") };
         record_recruited_ped(&mut st.recruited_history, ped, rel_before);
@@ -2941,6 +3001,7 @@ unsafe fn pump_guest_locked(
                 let (group, rel_before) = unsafe { join_player_group_locked(player, mandy, "exit_scene") };
                 record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
                 st.flee_sample_ms = 0;
+                st.date_follow_sample = None;
                 st.phase = Phase::Following {
                     mandy,
                     mandy_handle,
@@ -3578,16 +3639,45 @@ unsafe fn pump_guest_locked(
                 st.flee_sample_ms = 0;
             }
 
+            let date_on_foot = st.adopted_world_ped
+                && !matches!(spec.model_key, JASON_MODEL_KEY | LUCIA_MODEL_KEY)
+                && mandy_veh.is_none() && !at_safehouse && !scene_active && !apt_activity_busy
+                && !phone_open && !modal_open && !st.pending_enter_scene && !st.pending_exit_scene;
+            let watch_date = date_on_foot
+                && (st.last_flee_recover_ms == 0 || now_ms.saturating_sub(st.last_flee_recover_ms) >= 10_000);
+            if !watch_date {
+                st.date_follow_sample = None;
+            } else if date_follow_stalled(&mut st.date_follow_sample, now_ms, ppos, mpos, jason_veh.is_some())
+                && group.is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) })
+                && unsafe { get_ped_group_index_locked(player) }.is_some()
+                && !unsafe { date_boarding_locked(mandy) }
+            {
+                // Membership alone doesn't guarantee that the engine assigned a follow task.
+                unsafe { release_ped_from_player_group_locked(mandy, group, None, true, "stalled_date") };
+                let (new_group, rel_before) = unsafe { join_player_group_locked(player, mandy, "stalled_date") };
+                group = new_group;
+                record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
+                st.last_flee_recover_ms = now_ms;
+                st.flee_sample_ms = 0;
+                tracing::info!("intimacy/bootycall: refreshed stalled follow for '{}' at {dist:.1}m", spec.display_name);
+            }
+
             if now_ms.saturating_sub(last_log_ms) >= 5000 {
                 last_log_ms = now_ms;
                 let mut in_group = group.is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
                 // Self-heal if the Xbox title ever dropped group membership after a vehicle/physics event.
-                if !in_group && !scene_active && !apt_activity_busy {
+                if !in_group && !scene_active && !apt_activity_busy
+                    && !(date_on_foot && unsafe { date_boarding_locked(mandy) })
+                {
                     let (new_group, rel_before) =
                         unsafe { join_player_group_locked(player, mandy, "rejoin_follow") };
                     group = new_group;
                     record_recruited_ped(&mut st.recruited_history, mandy, rel_before);
                     in_group = group.is_some_and(|g| unsafe { is_ped_in_group_of_locked(mandy, &g, false) });
+                    if !in_group && date_on_foot {
+                        st.date_follow_sample = None;
+                        unsafe { guide_ungrouped_date_locked(player, mandy, ppos, dist, jason_veh, st.focused) };
+                    }
                 }
                 tracing::info!(
                     "intimacy/bootycall: Following '{}' pos=({:.1},{:.1},{:.1}) player=({:.1},{:.1},{:.1}) dist={:.1}m in_safe={at_safehouse} in_group={in_group} jveh={} mveh={} phone_open={phone_open} modal_open={modal_open}",
@@ -4252,6 +4342,27 @@ mod tests {
             assert_eq!(spec.rate_usd, ad.rate_usd);
             assert!(spec.rate_usd >= 150, "ad {} missing rate_usd", ad.display_name);
         }
+    }
+
+    #[test]
+    fn stalled_date_distinguishes_wandering_from_falling_behind() {
+        let pos = |x| Vec3::new(x, 0.0, 0.0);
+        let mut sample = None;
+        let mut check = |ms, player, date, driving| {
+            date_follow_stalled(&mut sample, ms, pos(player), pos(date), driving)
+        };
+        assert!(!check(0, 0., 10., false));
+        assert!(!check(4_999, -5., 10., false));
+        assert!(check(5_000, -5., 10., false));
+        assert!(!check(6_000, 0., 10., false));
+        assert!(!check(11_000, -10., 5., false));
+        assert!(!check(12_000, 0., 10., true));
+        assert!(check(17_000, 0., 15., true));
+        assert!(!check(18_000, 0., 10., true));
+        assert!(!check(23_000, -12., 15., true));
+        assert!(!check(24_000, 0., 10., false));
+        assert!(!check(28_000, 0., 2., false));
+        assert!(!check(29_000, 0., 12., false));
     }
 
     #[test]
