@@ -337,6 +337,7 @@ fn language_override(mode: u8) -> Option<u32> {
     match mode {
         1 => Some(joaat(b"zh-hans")),
         2 => Some(LANG_EN),
+        3 => Some(joaat(b"ru")),
         _ => None,
     }
 }
@@ -346,6 +347,7 @@ fn automatic_mode_respects_all_native_radio_languages() {
     assert_eq!(language_override(0), None);
     assert_eq!(language_override(1), Some(joaat(b"zh-hans")));
     assert_eq!(language_override(2), Some(LANG_EN));
+    assert_eq!(language_override(3), Some(joaat(b"ru")));
     assert_eq!(language_override(255), None);
 }
 

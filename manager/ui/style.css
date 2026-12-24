@@ -20,7 +20,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body {
-  font-family: "Barlow", sans-serif;
+  font-family: "Barlow", "Segoe UI", sans-serif;
   font-weight: 600;
   color: var(--text);
   background: #12061f;
@@ -67,13 +67,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .titlebar { display: flex; align-items: center; justify-content: space-between; padding: 0 0 0 26px; }
 .brand { display: flex; align-items: baseline; gap: 12px; padding-top: 6px; }
 .logo {
-  font-family: "Anton"; font-size: 30px; letter-spacing: 1px; line-height: 1;
+  font-family: "Anton", "Impact", "Arial Narrow", sans-serif; font-size: 30px; letter-spacing: 1px; line-height: 1;
   background: linear-gradient(180deg, #ffe08a 0%, var(--orange) 45%, var(--pink) 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
   filter: drop-shadow(2px 2px 0 var(--ink));
   transform: skewX(-8deg);
 }
-.title { font-family: "Anton"; font-size: 22px; letter-spacing: 3px; color: #fff; text-shadow: 2px 2px 0 var(--ink); }
+.title { font-family: "Anton", "Impact", "Arial Narrow", sans-serif; font-size: 22px; letter-spacing: 3px; color: #fff; text-shadow: 2px 2px 0 var(--ink); }
 .win { display: flex; height: 100%; }
 .win button { width: 52px; height: 100%; border: 0; background: transparent; font-size: 15px; color: var(--dim); }
 .win #ui-language { width: auto; padding: 0 16px; font-size: 13px; }
@@ -218,7 +218,7 @@ main { position: relative; padding: 14px 26px 0; min-height: 0; }
   background: repeating-linear-gradient(-55deg, rgba(255,255,255,.06) 0 14px, transparent 14px 34px);
 }
 .hero h1 {
-  margin: 0; font-family: "Anton"; font-weight: 400; font-size: 58px; line-height: .95; letter-spacing: 1px;
+  margin: 0; font-family: "Anton", "Impact", "Arial Narrow", sans-serif; font-weight: 400; font-size: 58px; line-height: .95; letter-spacing: 1px;
   text-transform: uppercase; color: #fff; text-shadow: 3px 3px 0 var(--ink); position: relative; z-index: 1;
   transform: skewX(-6deg); transform-origin: left bottom;
 }
@@ -249,7 +249,7 @@ main { position: relative; padding: 14px 26px 0; min-height: 0; }
   -webkit-text-stroke: 2px rgba(255,255,255,.85);
 }
 .step.done .num { -webkit-text-stroke: 0; color: var(--green); }
-.step h2 { margin: 0 0 4px; font-family: "Anton"; font-weight: 400; font-size: 28px; letter-spacing: 1px; text-transform: uppercase; }
+.step h2 { margin: 0 0 4px; font-family: "Anton", "Impact", "Arial Narrow", sans-serif; font-weight: 400; font-size: 28px; letter-spacing: 1px; text-transform: uppercase; }
 .step p { margin: 2px 0; font-size: 18px; font-weight: 500; }
 .step .path { font-family: Consolas, monospace; font-size: 15px; color: var(--gold); word-break: break-all; }
 .step .hint { color: var(--dim); }
@@ -319,7 +319,7 @@ footer { display: flex; align-items: center; justify-content: space-between; pad
 .play {
   position: relative; border: 0; height: 52px; min-width: 210px; padding: 0 34px;
   background: linear-gradient(180deg, #ffe07a 0%, var(--gold) 40%, var(--orange) 100%);
-  color: var(--ink); font-family: "Anton"; font-size: 30px; letter-spacing: 3px; text-transform: uppercase;
+  color: var(--ink); font-family: "Anton", "Impact", "Arial Narrow", sans-serif; font-size: 30px; letter-spacing: 3px; text-transform: uppercase;
   clip-path: polygon(14px 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
   transition: transform .08s, filter .12s;
 }
@@ -337,7 +337,7 @@ footer { display: flex; align-items: center; justify-content: space-between; pad
 .banner[hidden] { display: none; }
 .banner.out { animation: bannerout .5s ease-in both; }
 .b-title {
-  font-family: "Anton"; font-size: 64px; letter-spacing: 3px; text-transform: uppercase;
+  font-family: "Anton", "Impact", "Arial Narrow", sans-serif; font-size: 64px; letter-spacing: 3px; text-transform: uppercase;
   color: var(--gold); text-shadow: 3px 3px 0 var(--ink), 0 0 30px rgba(255, 180, 60, .45);
 }
 .b-title.fail { color: var(--red); text-shadow: 3px 3px 0 var(--ink), 0 0 30px rgba(255, 60, 60, .45); }
@@ -356,6 +356,6 @@ footer { display: flex; align-items: center; justify-content: space-between; pad
 .modal { position: fixed; inset: 0; background: rgba(4, 1, 8, .7); display: grid; place-items: center; }
 .modal[hidden] { display: none; }
 .modal .box { width: min(560px, 90vw); background: #120a1c; border-top: 5px solid var(--pink); padding: 22px 26px; }
-.modal h3 { margin: 0 0 8px; font-family: "Anton"; font-weight: 400; font-size: 30px; letter-spacing: 1px; text-transform: uppercase; }
+.modal h3 { margin: 0 0 8px; font-family: "Anton", "Impact", "Arial Narrow", sans-serif; font-weight: 400; font-size: 30px; letter-spacing: 1px; text-transform: uppercase; }
 .modal p { font-size: 19px; font-weight: 500; line-height: 1.35; color: var(--text); }
 .modal .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }

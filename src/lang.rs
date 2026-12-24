@@ -4,22 +4,184 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use crate::lang_table::{ZH_EN, ZH_EN_TEMPLATES};
+use crate::lang_table_ru::{RU_EN, RU_EN_TEMPLATES};
 
-/// Automatic leaves Custom Radio on the game's language and all other UI in English.
+/// Automatic follows the game's live language (Russian -> RU, Chinese -> ZH, otherwise EN).
 const AUTO: u8 = 0;
 const ZH: u8 = 1;
 const EN: u8 = 2;
+const RU: u8 = 3;
+
 static LANG: AtomicU8 = AtomicU8::new(AUTO);
+
+/// `GetCurrentLanguage` (`0x14195FAC0`) reads the language set in game settings (`0x1471B8C70`),
+/// else the Windows language cached at `0x1471B8C74`, else `en`.
+const RVA_LANG_SET_READ: usize = 0x0221_7510;
+const ENTRY_LANG_SET_READ: &[u8] = &[0x8B, 0x05, 0x5A, 0x17, 0xFA, 0x04, 0x89, 0x01, 0xC3];
+const RVA_LANG_SET: usize = 0x071B_8C70;
+const RVA_LANG_SYSTEM_CMP: usize = 0x0221_7538;
+const ENTRY_LANG_SYSTEM_CMP: &[u8] = &[
+    0x3B, 0x05, 0x36, 0x17, 0xFA, 0x04, 0x74, 0x06, 0x89, 0x05, 0x2E, 0x17, 0xFA, 0x04,
+];
+const RVA_LANG_SYSTEM: usize = 0x071B_8C74;
+
+const fn joaat(s: &[u8]) -> u32 {
+    let mut h: u32 = 0;
+    let mut i = 0;
+    while i < s.len() {
+        h = h.wrapping_add(s[i] as u32);
+        h = h.wrapping_add(h << 10);
+        h ^= h >> 6;
+        i += 1;
+    }
+    h = h.wrapping_add(h << 3);
+    h ^= h >> 11;
+    h.wrapping_add(h << 15)
+}
+
+const LANG_EN: u32 = joaat(b"en");
+const LANG_RU: u32 = joaat(b"ru");
+const LANG_ZH_HANS: u32 = joaat(b"zh-hans");
+const LANG_ZH_HANT: u32 = joaat(b"zh-hant");
+
+static GAME_BASE: AtomicUsize = AtomicUsize::new(0);
+/// 0 = not checked yet, 1 = verified 1.0.2.1 layout, 2 = unsupported layout.
+static GAME_LANG_STATE: AtomicU8 = AtomicU8::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ActiveLang {
+    En = 0,
+    Zh = 1,
+    Ru = 2,
+}
+
+pub fn install(base: usize) {
+    GAME_BASE.store(base, Ordering::Release);
+}
+
+fn read_checked<T: Copy>(addr: usize) -> Option<T> {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
+        PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE,
+        PAGE_WRITECOPY, VirtualQuery,
+    };
+    if addr < 0x10000 {
+        return None;
+    }
+    let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let queried = unsafe {
+        VirtualQuery(
+            addr as *const _,
+            &mut mbi,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    if queried == 0 || mbi.State != MEM_COMMIT {
+        return None;
+    }
+    let p = mbi.Protect;
+    if (p & (PAGE_NOACCESS | PAGE_GUARD)) != 0 {
+        return None;
+    }
+    let readable = (p
+        & (PAGE_READONLY
+            | PAGE_READWRITE
+            | PAGE_WRITECOPY
+            | PAGE_EXECUTE_READ
+            | PAGE_EXECUTE_READWRITE
+            | PAGE_EXECUTE_WRITECOPY))
+        != 0;
+    if !readable {
+        return None;
+    }
+    let region_end = (mbi.BaseAddress as usize).saturating_add(mbi.RegionSize);
+    if addr.saturating_add(std::mem::size_of::<T>()) > region_end {
+        return None;
+    }
+    Some(unsafe { std::ptr::read_volatile(addr as *const T) })
+}
+
+fn game_lang_hash() -> u32 {
+    let base = GAME_BASE.load(Ordering::Acquire);
+    if base == 0 || GAME_LANG_STATE.load(Ordering::Acquire) == 2 {
+        return LANG_EN;
+    }
+    if GAME_LANG_STATE.load(Ordering::Acquire) == 0 {
+        let same = |rva: usize, entry: &[u8]| {
+            entry
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| read_checked::<u8>(base + rva + i) == Some(b))
+        };
+        if !(same(RVA_LANG_SET_READ, ENTRY_LANG_SET_READ)
+            && same(RVA_LANG_SYSTEM_CMP, ENTRY_LANG_SYSTEM_CMP))
+        {
+            GAME_LANG_STATE.store(2, Ordering::Release);
+            return LANG_EN;
+        }
+        GAME_LANG_STATE.store(1, Ordering::Release);
+    }
+    let set = read_checked::<u32>(base + RVA_LANG_SET).unwrap_or(0);
+    if set != 0 {
+        set
+    } else {
+        read_checked::<u32>(base + RVA_LANG_SYSTEM)
+            .filter(|&h| h != 0)
+            .unwrap_or(LANG_EN)
+    }
+}
 
 pub fn mode() -> u8 {
     LANG.load(Ordering::Relaxed)
 }
 
+pub fn active() -> ActiveLang {
+    match mode() {
+        ZH => ActiveLang::Zh,
+        EN => ActiveLang::En,
+        RU => ActiveLang::Ru,
+        _ => match game_lang_hash() {
+            LANG_RU => ActiveLang::Ru,
+            LANG_ZH_HANS | LANG_ZH_HANT => ActiveLang::Zh,
+            _ => ActiveLang::En,
+        },
+    }
+}
+
+pub fn active_id() -> u8 {
+    active() as u8
+}
+
+pub fn is_translated() -> bool {
+    active() != ActiveLang::En
+}
+
 pub fn is_zh() -> bool {
-    mode() == ZH
+    active() == ActiveLang::Zh
+}
+
+pub fn is_ru() -> bool {
+    active() == ActiveLang::Ru
+}
+
+pub fn mod_settings_title() -> &'static CStr {
+    match active() {
+        ActiveLang::Zh => c"模组设置",
+        ActiveLang::Ru => c"Настройки модов",
+        ActiveLang::En => c"Mod Settings",
+    }
+}
+
+pub fn mod_settings_header() -> &'static CStr {
+    match active() {
+        ActiveLang::Zh => c"模组设置",
+        ActiveLang::Ru => c"НАСТРОЙКИ МОДОВ",
+        ActiveLang::En => c"MOD SETTINGS",
+    }
 }
 
 fn lang_file() -> Option<PathBuf> {
@@ -30,6 +192,7 @@ fn parse_mode(s: &str) -> u8 {
     match s.trim().to_ascii_lowercase().as_str() {
         "en" => EN,
         "zh" => ZH,
+        "ru" => RU,
         _ => AUTO,
     }
 }
@@ -43,6 +206,7 @@ fn save(index: usize) {
     let (mode, contents) = match index {
         1 => (ZH, "zh\n"),
         2 => (EN, "en\n"),
+        3 => (RU, "ru\n"),
         _ => (AUTO, "auto\n"),
     };
     LANG.store(mode, Ordering::Relaxed);
@@ -53,9 +217,14 @@ fn save(index: usize) {
     }
 }
 
-fn exact_map() -> &'static HashMap<&'static str, &'static str> {
+fn exact_map_zh() -> &'static HashMap<&'static str, &'static str> {
     static M: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     M.get_or_init(|| ZH_EN.iter().chain(EXTRA_EXACT).map(|&(zh, en)| (en, zh)).collect())
+}
+
+fn exact_map_ru() -> &'static HashMap<&'static str, &'static str> {
+    static M: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    M.get_or_init(|| RU_EN.iter().map(|&(ru, en)| (en, ru)).collect())
 }
 
 static EXTRA_EXACT: &[(&str, &str)] = &[
@@ -103,10 +272,10 @@ static EXTRA_EXACT: &[(&str, &str)] = &[
     ("鼻部穿孔", "Nose Piercing"),
     ("语言", "Language"),
     ("界面语言", "Interface Language"),
-    ("自动（英文，电台跟随游戏）", "Default (English, radio follows game)"),
+    ("自动（跟随游戏语言）", "Auto (follows game language)"),
     (
-        "选择界面语言。自动模式保留游戏的电台语言。",
-        "Choose the interface language. Default keeps the radio in the game language.",
+        "选择界面语言。自动模式会跟随游戏语言设置。",
+        "Choose the interface language. Auto follows the game's language setting.",
     ),
     ("在 Jack of Hearts 打卡上班", "Clock In at Jack of Hearts"),
     ("在 Delights Cabaret 打卡上班", "Clock In at Delights Cabaret"),
@@ -252,7 +421,7 @@ fn split_template(t: &'static str) -> Vec<&'static str> {
     parts
 }
 
-fn templates() -> &'static Vec<Template> {
+fn templates_zh() -> &'static Vec<Template> {
     static T: OnceLock<Vec<Template>> = OnceLock::new();
     T.get_or_init(|| {
         ZH_EN_TEMPLATES
@@ -266,10 +435,23 @@ fn templates() -> &'static Vec<Template> {
     })
 }
 
-fn template_zh(input: &str) -> Option<String> {
+fn templates_ru() -> &'static Vec<Template> {
+    static T: OnceLock<Vec<Template>> = OnceLock::new();
+    T.get_or_init(|| {
+        RU_EN_TEMPLATES
+            .iter()
+            .map(|(r, e)| Template {
+                source: split_template(e),
+                target: split_template(r),
+            })
+            .collect()
+    })
+}
+
+fn apply_templates(input: &str, list: &[Template]) -> Option<String> {
     // Best match: among all matching templates take the one with the longest literal text
     let mut best: Option<(usize, String)> = None;
-    for t in templates() {
+    for t in list {
         let source = &t.source;
         let target = &t.target;
         if source.len() != target.len() || source.len() < 2 {
@@ -320,36 +502,64 @@ fn template_zh(input: &str) -> Option<String> {
     best.map(|(_, s)| s)
 }
 
-fn translate(s: &str) -> Cow<'_, str> {
-    if let Some(&zh) = exact_map().get(s) {
-        Cow::Borrowed(zh)
-    } else if let Some(zh) = template_zh(s) {
-        Cow::Owned(zh)
-    } else {
-        Cow::Borrowed(s)
+fn translate_for(lang: ActiveLang, s: &str) -> Cow<'_, str> {
+    match lang {
+        ActiveLang::En => Cow::Borrowed(s),
+        ActiveLang::Zh => {
+            if let Some(&zh) = exact_map_zh().get(s) {
+                Cow::Borrowed(zh)
+            } else if let Some(zh) = apply_templates(s, templates_zh()) {
+                Cow::Owned(zh)
+            } else {
+                Cow::Borrowed(s)
+            }
+        }
+        ActiveLang::Ru => {
+            if let Some(&ru) = exact_map_ru().get(s) {
+                Cow::Borrowed(ru)
+            } else if let Some(ru) = apply_templates(s, templates_ru()) {
+                Cow::Owned(ru)
+            } else {
+                Cow::Borrowed(s)
+            }
+        }
     }
 }
 
 pub fn tr(s: &str) -> Cow<'_, str> {
-    if is_zh() { translate(s) } else { Cow::Borrowed(s) }
+    translate_for(active(), s)
 }
 
 /// Only dictionary entries can occupy permanent storage. Dynamic labels and
 /// formatted messages are copied by their caller, never interned here.
-fn static_map() -> &'static HashMap<&'static str, CString> {
+fn static_map_zh() -> &'static HashMap<&'static str, CString> {
     static MAP: OnceLock<HashMap<&'static str, CString>> = OnceLock::new();
     MAP.get_or_init(|| {
-        exact_map()
+        exact_map_zh()
             .iter()
             .filter_map(|(&en, &zh)| CString::new(zh).ok().map(|cs| (en, cs)))
             .collect()
     })
 }
 
+fn static_map_ru() -> &'static HashMap<&'static str, CString> {
+    static MAP: OnceLock<HashMap<&'static str, CString>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        exact_map_ru()
+            .iter()
+            .filter_map(|(&en, &ru)| CString::new(ru).ok().map(|cs| (en, cs)))
+            .collect()
+    })
+}
+
 pub fn static_label(s: &'static CStr) -> &'static CStr {
-    if is_zh()
-        && let Ok(key) = s.to_str()
-        && let Some(value) = static_map().get(key)
+    let map = match active() {
+        ActiveLang::En => return s,
+        ActiveLang::Zh => static_map_zh(),
+        ActiveLang::Ru => static_map_ru(),
+    };
+    if let Ok(key) = s.to_str()
+        && let Some(value) = map.get(key)
     {
         return value.as_c_str();
     }
@@ -361,12 +571,13 @@ pub fn register_choice() {
         group: "Language",
         key: "bbc.language",
         label: "Interface Language",
-        help: "Choose the interface language. Default keeps the radio in the game language.",
+        help: "Choose the interface language. Auto follows the game's language setting.",
         values: || {
             vec![
-                "Default (English, radio follows game)".into(),
+                "Auto (follows game language)".into(),
                 "简体中文".into(),
                 "English".into(),
+                "Русский".into(),
             ]
         },
         get: || mode() as usize,
@@ -384,18 +595,40 @@ mod tests {
         assert_eq!(parse_mode("unknown"), AUTO);
         assert_eq!(parse_mode("en\r\n"), EN);
         assert_eq!(parse_mode("ZH\n"), ZH);
+        assert_eq!(parse_mode("ru\n"), RU);
+    }
+
+    #[test]
+    fn language_hashes_match_game() {
+        assert_eq!(LANG_EN, 0x0865_9ED8);
+        assert_eq!(LANG_ZH_HANS, 0xB451_36C5);
+        assert_eq!(LANG_ZH_HANT, 0x1A5A_82DA);
+        assert_ne!(LANG_RU, 0);
+        assert_ne!(LANG_RU, LANG_EN);
     }
 
     #[test]
     fn dynamic_text_does_not_grow_static_storage() {
-        let count = static_map().len();
-        assert_eq!(translate("Interface Language"), "界面语言");
-        assert_eq!(translate("Hold for Happy Ending (+$150)"), "按住接受特殊服务（+$150）");
+        let count_zh = static_map_zh().len();
+        let count_ru = static_map_ru().len();
+        assert_eq!(translate_for(ActiveLang::Zh, "Interface Language"), "界面语言");
+        assert_eq!(translate_for(ActiveLang::Ru, "Interface Language"), "Язык интерфейса");
+        assert_eq!(
+            translate_for(ActiveLang::Zh, "Hold for Happy Ending (+$150)"),
+            "按住接受特殊服务（+$150）"
+        );
+        assert_eq!(
+            translate_for(ActiveLang::Ru, "Hold for Happy Ending (+$150)"),
+            "Удерживайте для VIP-финала (+$150)"
+        );
         for i in 0..2048 {
             let title = format!("Test artist 🎶 {i}");
-            assert_eq!(translate(&title), title);
+            assert_eq!(translate_for(ActiveLang::Zh, &title), title);
+            assert_eq!(translate_for(ActiveLang::Ru, &title), title);
         }
-        assert_eq!(static_map().len(), count);
-        assert!(count <= ZH_EN.len() + EXTRA_EXACT.len());
+        assert_eq!(static_map_zh().len(), count_zh);
+        assert_eq!(static_map_ru().len(), count_ru);
+        assert!(count_zh <= ZH_EN.len() + EXTRA_EXACT.len());
+        assert!(count_ru <= RU_EN.len());
     }
 }

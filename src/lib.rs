@@ -7,6 +7,7 @@ pub mod frame;
 pub mod host;
 pub mod lang;
 pub mod lang_table;
+pub mod lang_table_ru;
 pub mod native_screen;
 pub mod pause_entries;
 pub mod settings;

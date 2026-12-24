@@ -41,7 +41,7 @@ pub fn tr(text: &str) -> Cow<'_, str> {
     let Some((get, translate)) = exports() else {
         return Cow::Borrowed(text);
     };
-    if get() != 1 {
+    if get() == 2 {
         return Cow::Borrowed(text);
     }
     let mut buf = [0u8; 512];

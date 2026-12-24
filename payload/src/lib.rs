@@ -188,7 +188,7 @@ pub unsafe extern "C" fn bbc_sdk_register_choice(
     bbc_mods::switches::register_c_choice(group, key, label, help, values, get, set);
 }
 
-/// 0 = default (use game language for radio), 1 = Simplified Chinese, 2 = English.
+/// 0 = auto (follows game language), 1 = Simplified Chinese, 2 = English, 3 = Russian.
 #[unsafe(no_mangle)]
 pub extern "C" fn bbc_sdk_ui_language() -> u8 {
     bbc_mods::lang::mode()
@@ -204,7 +204,7 @@ pub extern "C" fn bbc_sdk_ui_language() -> u8 {
 pub unsafe extern "C" fn bbc_sdk_translate_utf8(
     input: *const u8, len: usize, output: *mut u8, capacity: usize,
 ) -> usize {
-    if input.is_null() || len == 0 || len > isize::MAX as usize || !bbc_mods::lang::is_zh() {
+    if input.is_null() || len == 0 || len > isize::MAX as usize || !bbc_mods::lang::is_translated() {
         return 0;
     }
     let Ok(original) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(input, len) }) else {

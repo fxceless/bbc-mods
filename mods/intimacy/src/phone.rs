@@ -640,12 +640,12 @@ fn relocalize_raw_texts() {
     }
 }
 
-static LOCALIZED_LANG_ZH: AtomicU8 = AtomicU8::new(0);
+static LOCALIZED_LANG_ID: AtomicU8 = AtomicU8::new(0);
 
 /// Re-translates the phone's raw-text fields when the selected UI language has changed.
 fn relocalize_raw_texts_on_lang_change() {
-    let zh = u8::from(bbc_mods::lang::is_zh());
-    if LOCALIZED_LANG_ZH.swap(zh, Ordering::AcqRel) == zh {
+    let lang_id = bbc_mods::lang::active_id();
+    if LOCALIZED_LANG_ID.swap(lang_id, Ordering::AcqRel) == lang_id {
         return;
     }
     relocalize_raw_texts();

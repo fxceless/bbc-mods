@@ -980,7 +980,7 @@ unsafe extern "system" fn hook_text_lookup(ctx: *mut c_void, hash: u32, flag: u3
         return crate::lang::static_label(t).as_ptr();
     }
     if hash == HASH_MODS {
-        return if crate::lang::is_zh() { c"模组设置".as_ptr() } else { c"Mod Settings".as_ptr() };
+        return crate::lang::mod_settings_title().as_ptr();
     }
     if let Some(text) = crate::native_screen::text_for(hash) {
         return text;
@@ -1212,6 +1212,7 @@ fn has_verified_external_detour(target: usize) -> bool {
 /// host's detour helper was given with `crate::host::set_detour`, before the executable runs).
 /// `BBC_PAUSE_ENTRIES=0` turns them off.
 pub fn install(base: usize) {
+    crate::lang::install(base);
     if std::env::var_os("BBC_PAUSE_ENTRIES").is_some_and(|v| v == "0") {
         return;
     }
