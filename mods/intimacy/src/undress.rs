@@ -656,7 +656,7 @@ fn male_profile_for_melanin(melanin: f32) -> MaleNudeProfile {
 }
 
 /// Skin-tone-matched `MaleNudeProfile` for any live world man, read from his worn skin-tone piece, head or
-/// upper body. Falls back to `tan_latino`, the street-client default.
+/// upper body. Falls back to `tan_latino`.
 pub fn detect_male_profile_for_ped(ped: usize) -> MaleNudeProfile {
     if is_jason_ped(ped) {
         return MaleNudeProfile::jason_native();
@@ -1051,6 +1051,7 @@ enum ModalCmd {
         body: u32,
         accept: u32,
         option: u32,
+        option_alt: u32,
         back: u32,
     },
     Dismiss {
@@ -1808,8 +1809,19 @@ pub fn request_toast(title: &str, body: &str, duration_secs: f32) {
 
 /// Queues opening the game's native Modal Choice Dialog (Channel 7) on the script thread.
 pub fn request_open_modal(title: u32, body: u32, accept: u32, option: u32, back: u32) {
+    request_open_four_option_modal(title, body, accept, option, 0, back);
+}
+
+pub fn request_open_four_option_modal(
+    title: u32,
+    body: u32,
+    accept: u32,
+    option: u32,
+    option_alt: u32,
+    back: u32,
+) {
     let Ok(mut st) = STATE.lock() else { return };
-    st.modal_cmds.push_back(ModalCmd::Open { title, body, accept, option, back });
+    st.modal_cmds.push_back(ModalCmd::Open { title, body, accept, option, option_alt, back });
     HAS_WORK.store(true, Ordering::Release);
 }
 
@@ -2642,8 +2654,8 @@ fn pump_one_locked(now_ms: u64, allow_entity_cmds: bool) {
     }
     for mc in modal_cmds {
         match mc {
-            ModalCmd::Open { title, body, accept, option, back } => {
-                let handle = unsafe { post_modal_dialog_locked(title, body, accept, option, back) };
+            ModalCmd::Open { title, body, accept, option, option_alt, back } => {
+                let handle = unsafe { post_modal_dialog_locked(title, body, accept, option, option_alt, back) };
                 crate::native_ui::on_modal_posted(handle);
             }
             ModalCmd::Dismiss { handle } => unsafe {

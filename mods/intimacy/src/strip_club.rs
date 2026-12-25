@@ -2107,6 +2107,7 @@ fn clock_out_inner(st: &mut StripClubState, player: Option<usize>, reason: &str,
         );
         // Restore original street outfit cleanly on clock-out.
         undress::request_restore_all();
+        crate::escort::notify_outfit_restored();
     }
     st.phase = ClubPhase::OffShift;
     st.shift_outfit = ShiftOutfit::KeepCurrent;
@@ -2605,6 +2606,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool, 
                             }
                             LapStripStage::ShiftOutfit => {
                                 undress::request_restore_ped(player);
+                                crate::escort::notify_outfit_restored();
                                 if st.shift_outfit == ShiftOutfit::StageLingerie {
                                     st.pending_reapply_shift_outfit_at_ms = now.saturating_add(500);
                                 }
@@ -3377,6 +3379,7 @@ pub fn tick_frame(game_foreground: bool, game_paused: bool, scene_active: bool, 
                 if st.lap_strip != LapStripStage::ShiftOutfit {
                     st.lap_strip = LapStripStage::ShiftOutfit;
                     undress::request_restore_ped(player);
+                    crate::escort::notify_outfit_restored();
                     if st.shift_outfit == ShiftOutfit::StageLingerie {
                         st.pending_reapply_shift_outfit_at_ms = now.saturating_add(500);
                     }

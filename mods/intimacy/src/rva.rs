@@ -3385,6 +3385,7 @@ pub unsafe fn post_modal_dialog_locked(
     body_hash: u32,
     accept_hash: u32,
     option_hash: u32,
+    option_alt_hash: u32,
     back_hash: u32,
 ) -> u32 {
     let b = base();
@@ -3422,6 +3423,7 @@ pub unsafe fn post_modal_dialog_locked(
         // +0x78 AcceptButton (`+0x80` hash, `+0x84` visible|enabled)
         // +0x98 BackButton   (`+0xA0` hash, `+0xA4` visible|enabled)
         // +0xB8 OptionButton (`+0xC0` hash, `+0xC4` visible|enabled)
+        // +0xD8 OptionAltButton (`+0xE0` hash, `+0xE4` visible|enabled)
         if accept_hash != 0 {
             std::ptr::write_unaligned(p.add(0x80) as *mut u32, accept_hash);
             std::ptr::write_unaligned(p.add(0x84) as *mut u16, 0x0101u16);
@@ -3433,6 +3435,10 @@ pub unsafe fn post_modal_dialog_locked(
         if option_hash != 0 {
             std::ptr::write_unaligned(p.add(0xC0) as *mut u32, option_hash);
             std::ptr::write_unaligned(p.add(0xC4) as *mut u16, 0x0101u16);
+        }
+        if option_alt_hash != 0 {
+            std::ptr::write_unaligned(p.add(0xE0) as *mut u32, option_alt_hash);
+            std::ptr::write_unaligned(p.add(0xE4) as *mut u16, 0x0101u16);
         }
 
         let post: unsafe extern "system" fn(usize, *const ModalDialogItem) -> u32 =

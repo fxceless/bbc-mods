@@ -71,12 +71,14 @@ pub const TXT_INCALL_STAND_CANCEL: u32 = 0xBEBE_5044;
 const UI_CHANNEL_FEED: u32 = 0;
 const HASH_FEED_ACCEPT: u32 = 0x9840_1679; // joaat("feedaccept") -> AcceptButton (A / Cross / Enter)
 const HASH_FEED_OPTION: u32 = 0x13AC_F073; // joaat("feedoption") -> OptionButton (X / Square / X)
+const HASH_FEED_OPTION_ALT: u32 = 0x218E_DAB0; // joaat("feedoptionalt") -> OptionAltButton (Y / Triangle)
 const HASH_FEED_BACK: u32 = 0xE925_4527;   // joaat("feedback")   -> BackButton   (B / Circle / Backspace)
 
 const CHOICE_NONE: u8 = 0;
 const CHOICE_BIKINI: u8 = 1;
 const CHOICE_NUDE: u8 = 2;
 const CHOICE_DECLINE: u8 = 3;
+const CHOICE_OPTION_ALT: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KitchenChoice {
@@ -92,6 +94,20 @@ pub enum FlirtApproach {
     WalkAway,
 }
 
+/// Who Lucia tries to attract while she dances.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientSource {
+    Drivers,
+    Pedestrians,
+    Both,
+}
+
+impl ClientSource {
+    pub fn includes_drivers(self) -> bool {
+        self != Self::Pedestrians
+    }
+}
+
 const MODAL_KIND_CRIB: u8 = 0;
 const MODAL_KIND_MISSION: u8 = 1;
 const MODAL_KIND_STREET: u8 = 2;
@@ -103,11 +119,18 @@ const MODAL_KIND_LUCIA_LISTING: u8 = 7;
 const MODAL_KIND_INCALL_COUCH: u8 = 8;
 const MODAL_KIND_INCALL_STANDING: u8 = 9;
 const MODAL_KIND_GUESTS: u8 = 10;
+const MODAL_KIND_CLIENT_SOURCE: u8 = 11;
 const TXT_GUESTS: u32 = 0xBEBE_5050;
 const TXT_GUEST_BODY: u32 = 0xBEBE_5051;
 const TXT_PAIR: u32 = 0xBEBE_5052;
 const TXT_TRIO: u32 = 0xBEBE_5053;
 const TXT_CANCEL: u32 = 0xBEBE_5054;
+const TXT_CLIENT_SOURCE_TITLE: u32 = 0xBEBE_5060;
+const TXT_CLIENT_SOURCE_BODY: u32 = 0xBEBE_5061;
+const TXT_CLIENT_SOURCE_DRIVERS: u32 = 0xBEBE_5062;
+const TXT_CLIENT_SOURCE_PEDESTRIANS: u32 = 0xBEBE_5063;
+const TXT_CLIENT_SOURCE_BOTH: u32 = 0xBEBE_5064;
+const TXT_CLIENT_SOURCE_JUST_DANCE: u32 = 0xBEBE_5065;
 
 static MODAL_HANDLE: AtomicU32 = AtomicU32::new(0);
 static MODAL_PENDING_OPEN: AtomicBool = AtomicBool::new(false);
@@ -149,6 +172,12 @@ pub fn register_labels() {
     bbc_mods::pause_entries::set_label(TXT_STREET_KEEP_OUTFIT, Some(c"Car Session (Keep Outfit) - $200"));
     bbc_mods::pause_entries::set_label(TXT_STREET_NAKED, Some(c"Car Session (Naked) - $350"));
     bbc_mods::pause_entries::set_label(TXT_STREET_DECLINE, Some(c"Wave Him Off"));
+    bbc_mods::pause_entries::set_label(TXT_CLIENT_SOURCE_TITLE, Some(c"STREET DANCE"));
+    bbc_mods::pause_entries::set_label(TXT_CLIENT_SOURCE_BODY, Some(c"Who do you want to attract?"));
+    bbc_mods::pause_entries::set_label(TXT_CLIENT_SOURCE_DRIVERS, Some(c"Drivers"));
+    bbc_mods::pause_entries::set_label(TXT_CLIENT_SOURCE_PEDESTRIANS, Some(c"Pedestrians"));
+    bbc_mods::pause_entries::set_label(TXT_CLIENT_SOURCE_BOTH, Some(c"Both"));
+    bbc_mods::pause_entries::set_label(TXT_CLIENT_SOURCE_JUST_DANCE, Some(c"Just Dance"));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_TITLE, Some(c"FLIRT"));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_BODY, Some(c"She catches your eye. How do you play it?"));
     bbc_mods::pause_entries::set_label(TXT_FLIRT_SMOOTH, Some(c"Smooth Flirt (Safer)"));
@@ -293,6 +322,25 @@ pub(crate) fn open_companion_choice(
     );
     tracing::info!(
         "intimacy: queued native in-game companion crib modal choice dialog ({display_name}, male={is_male_partner})"
+    );
+}
+
+/// Asks who Lucia wants to attract when she starts dancing on the street.
+pub fn open_client_source_modal() {
+    if is_modal_open() {
+        return;
+    }
+    PENDING_CHOICE.store(CHOICE_NONE, Ordering::Release);
+    MODAL_FROM_MISSION.store(false, Ordering::Release);
+    MODAL_KIND.store(MODAL_KIND_CLIENT_SOURCE, Ordering::Release);
+    MODAL_PENDING_OPEN.store(true, Ordering::Release);
+    crate::undress::request_open_four_option_modal(
+        TXT_CLIENT_SOURCE_TITLE,
+        TXT_CLIENT_SOURCE_BODY,
+        TXT_CLIENT_SOURCE_DRIVERS,
+        TXT_CLIENT_SOURCE_PEDESTRIANS,
+        TXT_CLIENT_SOURCE_BOTH,
+        TXT_CLIENT_SOURCE_JUST_DANCE,
     );
 }
 
@@ -728,6 +776,23 @@ pub fn take_street_escort_choice() -> Option<KitchenChoice> {
     take_choice_for_kind(MODAL_KIND_STREET)
 }
 
+fn client_source_from_choice(choice: u8) -> Option<ClientSource> {
+    match choice {
+        CHOICE_BIKINI => Some(ClientSource::Drivers),
+        CHOICE_NUDE => Some(ClientSource::Pedestrians),
+        CHOICE_OPTION_ALT => Some(ClientSource::Both),
+        _ => None,
+    }
+}
+
+/// Takes the answer to `open_client_source_modal`. `None` means that Lucia just dances.
+pub fn take_client_source() -> Option<ClientSource> {
+    if MODAL_KIND.load(Ordering::Acquire) != MODAL_KIND_CLIENT_SOURCE {
+        return None;
+    }
+    client_source_from_choice(PENDING_CHOICE.swap(CHOICE_NONE, Ordering::AcqRel))
+}
+
 /// Takes any completed player choice from the native Strip Club clock-in modal.
 pub fn take_club_clockin_choice() -> Option<KitchenChoice> {
     take_choice_for_kind(MODAL_KIND_CLUB_CLOCKIN)
@@ -776,6 +841,12 @@ pub extern "system" fn hook_ui_event_dispatch(bus: usize, event: usize) {
                         HASH_FEED_ACCEPT=>1,HASH_FEED_OPTION=>2,HASH_FEED_BACK=>3,_=>0
                     };
                     if crate::notice::input(button) {return;}
+                } else if hash == HASH_FEED_OPTION_ALT
+                    && MODAL_KIND.load(Ordering::Acquire) == MODAL_KIND_CLIENT_SOURCE
+                {
+                    PENDING_CHOICE.store(CHOICE_OPTION_ALT, Ordering::Release);
+                    dismiss_kitchen_choice_modal();
+                    return;
                 } else if let Some(choice) = map_feed_event_hash(hash) {
                     let code = match choice {
                         KitchenChoice::Bikini => CHOICE_BIKINI,
@@ -808,5 +879,13 @@ mod tests {
         assert_eq!(map_feed_event_hash(HASH_FEED_OPTION), Some(KitchenChoice::Nude));
         assert_eq!(map_feed_event_hash(HASH_FEED_BACK), Some(KitchenChoice::Decline));
         assert_eq!(map_feed_event_hash(0xDEAD_BEEF), None);
+    }
+
+    #[test]
+    fn client_source_menu_follows_its_button_labels() {
+        assert_eq!(client_source_from_choice(CHOICE_BIKINI), Some(ClientSource::Drivers));
+        assert_eq!(client_source_from_choice(CHOICE_NUDE), Some(ClientSource::Pedestrians));
+        assert_eq!(client_source_from_choice(CHOICE_OPTION_ALT), Some(ClientSource::Both));
+        assert_eq!(client_source_from_choice(CHOICE_DECLINE), None);
     }
 }
